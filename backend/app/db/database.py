@@ -865,6 +865,14 @@ def _seed_demo_sos_and_volunteers(conn: sqlite3.Connection) -> None:
 
 def _seed_demo_road_network(conn: sqlite3.Connection) -> None:
     """Seed synthetic road nodes, weighted segments, and documented hazard links once."""
+    has_legacy_delhi = conn.execute(
+        "SELECT 1 FROM road_nodes WHERE latitude > 20.0 LIMIT 1"
+    ).fetchone()
+    if has_legacy_delhi is not None:
+        conn.execute("DELETE FROM road_segments")
+        conn.execute("DELETE FROM road_nodes")
+        conn.execute("DELETE FROM app_metadata WHERE key = 'seeded_demo_road_network'")
+
     already_seeded = conn.execute(
         "SELECT value FROM app_metadata WHERE key = 'seeded_demo_road_network'"
     ).fetchone()

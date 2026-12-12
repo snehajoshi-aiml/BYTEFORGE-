@@ -20,7 +20,33 @@ function RouteNavigatorPanel({
   onSelectShelter,
 }) {
   const [geoError, setGeoError] = useState('')
+  const [geoStatus, setGeoStatus] = useState('idle')
   const [locating, setLocating] = useState(false)
+
+  const parsedLat = Number(routeForm.startLatitude)
+  const parsedLon = Number(routeForm.startLongitude)
+  const coordsValid =
+    Number.isFinite(parsedLat) &&
+    Number.isFinite(parsedLon) &&
+    parsedLat >= -90 &&
+    parsedLat <= 90 &&
+    parsedLon >= -180 &&
+    parsedLon <= 180
+  const inNetworkCoverage =
+    coordsValid &&
+    parsedLat >= 15.32 &&
+    parsedLat <= 15.41 &&
+    parsedLon >= 75.08 &&
+    parsedLon <= 75.17
+
+  const handleUseDemoLocation = () => {
+    setGeoError('')
+    onChangeRouteForm((prev) => ({
+      ...prev,
+      startLatitude: '15.3647',
+      startLongitude: '75.1240',
+    }))
+  }
 
   const handleFieldChange = (field) => (event) => {
     onChangeRouteForm((prev) => ({
@@ -43,11 +69,21 @@ function RouteNavigatorPanel({
           startLatitude: pos.coords.latitude.toFixed(4),
           startLongitude: pos.coords.longitude.toFixed(4),
         }))
+        setGeoStatus('granted')
         setLocating(false)
       },
       (err) => {
         setLocating(false)
-        setGeoError(`Geolocation unavailable: ${err.message}`)
+        if (err?.code === 1) {
+          setGeoStatus('denied')
+          setGeoError('Location permission denied. Select a point on the map or use the Hubballi demo location.')
+        } else if (err?.code === 3) {
+          setGeoStatus('timeout')
+          setGeoError('Location request timed out. Please try again or select a point on the map.')
+        } else {
+          setGeoStatus('unavailable')
+          setGeoError('Location unavailable on this device. Select a point on the map or use the Hubballi demo location.')
+        }
       },
       { enableHighAccuracy: true, timeout: 8000 }
     )
@@ -63,6 +99,22 @@ function RouteNavigatorPanel({
       <p className="route-disclaimer">
         Uses synthetic Hubballi road network &amp; verified hazards only (not real-world GPS traffic).
       </p>
+
+      <div className="route-status-strip">
+        <span className={`badge ${inNetworkCoverage ? 'status-online-pill' : 'urgency-medium'}`}>
+          {!coordsValid
+            ? 'Invalid Coordinates'
+            : inNetworkCoverage
+              ? 'Within Hubballi Network Coverage'
+              : 'Outside Network Coverage'}
+        </span>
+        {geoStatus !== 'idle' && (
+          <span className="badge">Location: {geoStatus}</span>
+        )}
+        <button type="button" className="btn-secondary btn-sm" onClick={handleUseDemoLocation}>
+          Use Demo Location
+        </button>
+      </div>
 
       <div className="route-form-grid">
         <label className="route-field">
