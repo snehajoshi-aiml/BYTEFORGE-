@@ -63,10 +63,27 @@ CREATE TABLE IF NOT EXISTS emergency_contacts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     agency_name TEXT NOT NULL,
     role TEXT NOT NULL,
+    team_type TEXT NOT NULL DEFAULT 'coordination',
     phone TEXT NOT NULL,
     channel TEXT NOT NULL,
+    location TEXT NOT NULL DEFAULT '',
     availability TEXT NOT NULL,
     is_demo INTEGER NOT NULL DEFAULT 1 CHECK (is_demo IN (0, 1))
+);
+
+CREATE TABLE IF NOT EXISTS emergency_alerts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    message TEXT NOT NULL,
+    severity TEXT NOT NULL CHECK (severity IN ('info', 'advisory', 'warning', 'critical')),
+    category TEXT NOT NULL CHECK (category IN ('flood', 'evacuation', 'shelter', 'infrastructure', 'weather', 'general')),
+    affected_area TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL CHECK (status IN ('active', 'acknowledged', 'resolved')),
+    issued_by TEXT NOT NULL DEFAULT 'Demo Operations Center',
+    is_demo INTEGER NOT NULL DEFAULT 1 CHECK (is_demo IN (0, 1)),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    resolved_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS road_nodes (
@@ -89,6 +106,35 @@ CREATE TABLE IF NOT EXISTS road_segments (
     FOREIGN KEY (source_node) REFERENCES road_nodes(id),
     FOREIGN KEY (target_node) REFERENCES road_nodes(id)
 );
+
+CREATE VIEW IF NOT EXISTS roads AS
+SELECT
+    id,
+    source_node AS start_node,
+    target_node AS end_node,
+    distance_km AS distance,
+    CASE WHEN base_blocked = 1 THEN 'blocked' ELSE 'open' END AS status
+FROM road_segments;
+
+CREATE VIEW IF NOT EXISTS flood_zones AS
+SELECT
+    id,
+    latitude,
+    longitude,
+    severity,
+    status
+FROM hazards
+WHERE hazard_type = 'flooded_road';
+
+CREATE VIEW IF NOT EXISTS alerts AS
+SELECT
+    id,
+    title,
+    message AS description,
+    severity,
+    affected_area AS location,
+    created_at AS timestamp
+FROM emergency_alerts;
 """
 
 DEMO_SEED_SHELTERS = [
@@ -466,32 +512,85 @@ DEMO_SEED_CONTACTS = [
     {
         "agency_name": "Regional Flood Coordination Desk (Demo)",
         "role": "Flood & Evacuation Routing",
+        "team_type": "coordination",
         "phone": "+1-555-0101",
         "channel": "Demo VHF Ch. 16",
+        "location": "Sector B — Midtown Ops",
         "availability": "24/7 (Synthetic Demo)",
     },
     {
         "agency_name": "Municipal Shelter Operations Hub (Demo)",
         "role": "Bed Allocation & Intake",
+        "team_type": "shelter",
         "phone": "+1-555-0102",
         "channel": "Demo Dispatch Ext. 204",
+        "location": "Sector A — North Highland",
         "availability": "24/7 (Synthetic Demo)",
     },
     {
         "agency_name": "Grid & Power Line Isolation Unit (Demo)",
         "role": "Downed Line Clearance",
+        "team_type": "utility",
         "phone": "+1-555-0103",
         "channel": "Demo Utility Hotline",
+        "location": "Sector E — West Crossing",
         "availability": "24/7 (Synthetic Demo)",
     },
     {
         "agency_name": "Mobile Medical Triage Support (Demo)",
         "role": "Emergency Medical Kits",
+        "team_type": "medical",
         "phone": "+1-555-0104",
         "channel": "Demo Med Relay",
+        "location": "Sector D — South Plain",
         "availability": "24/7 (Synthetic Demo)",
     },
 ]
+
+DEMO_SEED_ALERTS = [
+    {
+        "title": "Riverfront Arterial Flash Flood Closure (Demo)",
+        "message": "Simulated floodwaters exceed 1.0m on Riverfront Arterial Underpass. Use Upper Bypass Boulevard detour.",
+        "severity": "critical",
+        "category": "flood",
+        "affected_area": "North Central — East Midtown Corridor",
+        "status": "active",
+        "issued_by": "Demo Flood Command",
+    },
+    {
+        "title": "Westgate Sports Complex At Capacity (Demo)",
+        "message": "Westgate Sports Complex Refuge has reached 100% synthetic capacity (90/90 beds). Redirect evacuees to North Ridge or South Basin.",
+        "severity": "warning",
+        "category": "shelter",
+        "affected_area": "Sector E — West Crossing",
+        "status": "active",
+        "issued_by": "Demo Shelter Coordination",
+    },
+    {
+        "title": "Old Mill Creek Footbridge Cleared (Demo)",
+        "message": "Synthetic inspection completed; crossing advisory resolved.",
+        "severity": "info",
+        "category": "infrastructure",
+        "affected_area": "South Central — Hillcrest",
+        "status": "resolved",
+        "issued_by": "Demo Engineering Unit",
+    },
+]
+
+
+def _ensure_contacts_columns(conn: sqlite3.Connection) -> None:
+    """Add team_type and location columns to pre-existing emergency_contacts tables."""
+    columns = {
+        row[1] for row in conn.execute("PRAGMA table_info(emergency_contacts)").fetchall()
+    }
+    if "team_type" not in columns:
+        conn.execute(
+            "ALTER TABLE emergency_contacts ADD COLUMN team_type TEXT NOT NULL DEFAULT 'coordination'"
+        )
+    if "location" not in columns:
+        conn.execute(
+            "ALTER TABLE emergency_contacts ADD COLUMN location TEXT NOT NULL DEFAULT ''"
+        )
 
 
 def _seed_demo_contacts(conn: sqlite3.Connection) -> None:
@@ -507,15 +606,17 @@ def _seed_demo_contacts(conn: sqlite3.Connection) -> None:
             conn.execute(
                 """
                 INSERT INTO emergency_contacts (
-                    agency_name, role, phone, channel, availability, is_demo
+                    agency_name, role, team_type, phone, channel, location, availability, is_demo
                 )
-                VALUES (?, ?, ?, ?, ?, 1)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 1)
                 """,
                 (
                     item["agency_name"],
                     item["role"],
+                    item["team_type"],
                     item["phone"],
                     item["channel"],
+                    item["location"],
                     item["availability"],
                 ),
             )
@@ -524,6 +625,48 @@ def _seed_demo_contacts(conn: sqlite3.Connection) -> None:
         """
         INSERT OR REPLACE INTO app_metadata (key, value)
         VALUES ('seeded_demo_contacts', '1')
+        """
+    )
+
+
+def _seed_demo_alerts(conn: sqlite3.Connection) -> None:
+    """Seed clearly labelled synthetic emergency alerts once per database."""
+    already_seeded = conn.execute(
+        "SELECT value FROM app_metadata WHERE key = 'seeded_demo_alerts'"
+    ).fetchone()
+    if already_seeded is not None:
+        return
+
+    if conn.execute("SELECT COUNT(*) FROM emergency_alerts").fetchone()[0] == 0:
+        now = utc_now_iso()
+        for item in DEMO_SEED_ALERTS:
+            resolved_at = now if item["status"] == "resolved" else None
+            conn.execute(
+                """
+                INSERT INTO emergency_alerts (
+                    title, message, severity, category, affected_area,
+                    status, issued_by, is_demo, created_at, updated_at, resolved_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
+                """,
+                (
+                    item["title"],
+                    item["message"],
+                    item["severity"],
+                    item["category"],
+                    item["affected_area"],
+                    item["status"],
+                    item["issued_by"],
+                    now,
+                    now,
+                    resolved_at,
+                ),
+            )
+
+    conn.execute(
+        """
+        INSERT OR REPLACE INTO app_metadata (key, value)
+        VALUES ('seeded_demo_alerts', '1')
         """
     )
 
@@ -596,10 +739,12 @@ def init_database(db_path: Path | None = None) -> Path:
         conn.execute("PRAGMA foreign_keys=ON;")
         conn.executescript(SCHEMA_SQL)
         _ensure_hazards_columns(conn)
+        _ensure_contacts_columns(conn)
         _seed_demo_shelters(conn)
         _seed_demo_hazards(conn)
         _seed_demo_road_network(conn)
         _seed_demo_contacts(conn)
+        _seed_demo_alerts(conn)
         conn.commit()
     return target
 

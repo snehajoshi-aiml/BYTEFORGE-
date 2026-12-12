@@ -37,6 +37,30 @@ class RoadNodeInfo(BaseModel):
     longitude: float
 
 
+class RoadNodeCreate(BaseModel):
+    """Request payload for creating a synthetic road junction node."""
+
+    id: str = Field(..., min_length=1, max_length=64)
+    name: str = Field(..., min_length=1, max_length=150)
+    latitude: float = Field(..., ge=-90.0, le=90.0)
+    longitude: float = Field(..., ge=-180.0, le=180.0)
+
+    @field_validator("id", "name")
+    @classmethod
+    def validate_non_empty(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("Field cannot be empty or whitespace")
+        return stripped
+
+    @field_validator("latitude", "longitude")
+    @classmethod
+    def validate_finite_node_coord(cls, value: float) -> float:
+        if not math.isfinite(value):
+            raise ValueError("Coordinate must be a finite number")
+        return value
+
+
 class RoadSegmentInfo(BaseModel):
     """Synthetic road edge with live hazard-derived blocked state."""
 
@@ -53,9 +77,72 @@ class RoadSegmentInfo(BaseModel):
     walking_cost: float
     vehicle_cost: float
     road_condition: str
+    accessible: bool
     blocked: bool
     blocking_hazard_ids: list[int]
     blocking_hazard_titles: list[str]
+
+
+class RoadSegmentCreate(BaseModel):
+    """Request payload for storing a new synthetic road connection."""
+
+    id: str = Field(..., min_length=1, max_length=64)
+    name: str = Field(..., min_length=1, max_length=150)
+    source_node: str = Field(..., min_length=1, max_length=64)
+    target_node: str = Field(..., min_length=1, max_length=64)
+    distance_km: float | None = Field(default=None, gt=0)
+    road_condition: str = Field(default="clear", min_length=1, max_length=64)
+    accessible: bool = True
+
+    @field_validator("id", "name", "source_node", "target_node", "road_condition")
+    @classmethod
+    def strip_required_text(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("Field cannot be empty or whitespace")
+        return stripped
+
+    @field_validator("distance_km")
+    @classmethod
+    def validate_finite_distance(cls, value: float | None) -> float | None:
+        if value is not None and not math.isfinite(value):
+            raise ValueError("distance_km must be finite")
+        return value
+
+
+class RoadAccessibilityUpdate(BaseModel):
+    """Request payload for updating road segment accessibility and condition."""
+
+    accessible: bool | None = None
+    road_condition: str | None = Field(default=None, min_length=1, max_length=64)
+    distance_km: float | None = Field(default=None, gt=0)
+
+    @field_validator("road_condition")
+    @classmethod
+    def strip_optional_condition(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("road_condition cannot be empty")
+        return stripped
+
+    @field_validator("distance_km")
+    @classmethod
+    def validate_optional_distance(cls, value: float | None) -> float | None:
+        if value is not None and not math.isfinite(value):
+            raise ValueError("distance_km must be finite")
+        return value
+
+
+class RouteCompareResponse(BaseModel):
+    """Side-by-side comparison of Dijkstra and A* route calculations."""
+
+    dijkstra: RouteCalculationResponse
+    astar: RouteCalculationResponse
+    dijkstra_visited_nodes: int
+    astar_visited_nodes: int
+    costs_match: bool
 
 
 class RoadNetworkResponse(BaseModel):

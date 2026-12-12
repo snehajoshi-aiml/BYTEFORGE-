@@ -162,3 +162,52 @@ class ShelterResponse(BaseModel):
     is_demo: bool
     last_updated: str
     resources: ShelterResourcesResponse
+
+
+class ShelterCapacityUpdate(BaseModel):
+    """Update bed capacity, absolute occupancy, or incremental bed delta."""
+
+    total_beds: int | None = Field(default=None, ge=0)
+    occupied_beds: int | None = Field(default=None, ge=0)
+    bed_delta: int | None = None
+    operational_status: OperationalStatus | None = None
+
+    @model_validator(mode="after")
+    def validate_capacity_fields(self) -> ShelterCapacityUpdate:
+        if self.occupied_beds is not None and self.bed_delta is not None:
+            raise ValueError("Provide either occupied_beds or bed_delta, not both")
+        if (
+            self.total_beds is not None
+            and self.occupied_beds is not None
+            and self.occupied_beds > self.total_beds
+        ):
+            raise ValueError("occupied_beds cannot exceed total_beds")
+        return self
+
+
+class ShelterCapacityDetail(BaseModel):
+    """Bed capacity snapshot for an individual shelter."""
+
+    shelter_id: int
+    name: str
+    sector: str
+    total_beds: int
+    occupied_beds: int
+    available_beds: int
+    occupancy_rate: float
+    operational_status: OperationalStatus
+    last_updated: str
+
+
+class ShelterCapacitySummaryResponse(BaseModel):
+    """Aggregated capacity overview across all registered shelters."""
+
+    total_shelters: int
+    open_shelters: int
+    full_shelters: int
+    closed_shelters: int
+    total_beds: int
+    occupied_beds: int
+    available_beds: int
+    occupancy_rate: float
+    shelters: list[ShelterCapacityDetail]

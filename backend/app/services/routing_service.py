@@ -16,6 +16,7 @@ from app.schemas.route import (
     RoadSegmentInfo,
     RouteCalculateRequest,
     RouteCalculationResponse,
+    RouteCompareResponse,
     RouteSelectedShelter,
     RouteSegmentStep,
     RoutingAlgorithm,
@@ -147,6 +148,7 @@ def get_road_network() -> RoadNetworkResponse:
                     2,
                 ),
                 road_condition=row["road_condition"],
+                accessible=not is_blocked,
                 blocked=is_blocked,
                 blocking_hazard_ids=[hid for hid, _ in linked],
                 blocking_hazard_titles=[title for _, title in linked],
@@ -366,6 +368,44 @@ def calculate_safe_route(request: RouteCalculateRequest) -> RouteCalculationResp
             del _ACTIVE_ROUTES[oldest_key]
         _ACTIVE_ROUTES[response.route_id] = (request, response)
     return response
+
+
+def compare_dijkstra_and_astar(request: RouteCalculateRequest) -> RouteCompareResponse:
+    """Run both Dijkstra and A* on the same request and compare results."""
+    dijkstra_req = request.model_copy(update={"algorithm": "dijkstra"})
+    astar_req = request.model_copy(update={"algorithm": "astar"})
+
+    dijkstra_resp = _compute_route_internal(dijkstra_req)
+    astar_resp = _compute_route_internal(astar_req)
+
+    network = get_road_network()
+    graph, _ = _build_algorithms_graph(network, request.travel_mode)
+    d_result = _run_algorithm(
+        "dijkstra",
+        graph,
+        dijkstra_resp.snapped_start_node,
+        dijkstra_resp.snapped_goal_node,
+        request.travel_mode,
+    )
+    a_result = _run_algorithm(
+        "astar",
+        graph,
+        astar_resp.snapped_start_node,
+        astar_resp.snapped_goal_node,
+        request.travel_mode,
+    )
+
+    return RouteCompareResponse(
+        dijkstra=dijkstra_resp,
+        astar=astar_resp,
+        dijkstra_visited_nodes=d_result.visited_nodes,
+        astar_visited_nodes=a_result.visited_nodes,
+        costs_match=math.isclose(
+            dijkstra_resp.estimated_travel_cost,
+            astar_resp.estimated_travel_cost,
+            rel_tol=1e-6,
+        ),
+    )
 
 
 def get_tracked_route(route_id: str) -> RouteCalculationResponse:

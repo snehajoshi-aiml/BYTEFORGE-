@@ -6,6 +6,9 @@ from fastapi import APIRouter, HTTPException, Query, status
 
 from app.schemas.shelter import (
     OperationalStatus,
+    ShelterCapacityDetail,
+    ShelterCapacitySummaryResponse,
+    ShelterCapacityUpdate,
     ShelterCreate,
     ShelterResponse,
     ShelterUpdate,
@@ -16,8 +19,11 @@ from app.services.shelter_service import (
     create_shelter,
     delete_shelter,
     get_shelter_by_id,
+    get_shelter_capacity,
+    get_shelter_capacity_summary,
     list_shelters,
     update_shelter,
+    update_shelter_capacity,
 )
 
 router = APIRouter(prefix="/shelters", tags=["shelters"])
@@ -30,6 +36,45 @@ def get_shelters(
 ) -> list[ShelterResponse]:
     """List shelters with optional operational status and text filters."""
     return list_shelters(status_filter=status_filter, search=search)
+
+
+@router.get("/capacity", response_model=ShelterCapacitySummaryResponse)
+def get_all_shelter_capacities() -> ShelterCapacitySummaryResponse:
+    """Return total, occupied, and available bed counts across all shelters."""
+    return get_shelter_capacity_summary()
+
+
+@router.get("/{shelter_id}/capacity", response_model=ShelterCapacityDetail)
+def get_single_shelter_capacity(shelter_id: int) -> ShelterCapacityDetail:
+    """Return bed capacity and occupancy metrics for a specific shelter."""
+    try:
+        return get_shelter_capacity(shelter_id)
+    except ShelterNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+
+
+@router.patch("/{shelter_id}/capacity", response_model=ShelterCapacityDetail)
+@router.put("/{shelter_id}/capacity", response_model=ShelterCapacityDetail)
+def modify_shelter_capacity(
+    shelter_id: int,
+    payload: ShelterCapacityUpdate,
+) -> ShelterCapacityDetail:
+    """Update shelter bed capacity, occupied beds, or bed delta."""
+    try:
+        return update_shelter_capacity(shelter_id, payload)
+    except ShelterNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except ShelterValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
 
 
 @router.get("/{shelter_id}", response_model=ShelterResponse)

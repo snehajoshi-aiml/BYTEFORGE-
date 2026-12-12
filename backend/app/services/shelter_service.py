@@ -8,6 +8,9 @@ import sqlite3
 from app.db.database import get_connection, utc_now_iso
 from app.schemas.shelter import (
     OperationalStatus,
+    ShelterCapacityDetail,
+    ShelterCapacitySummaryResponse,
+    ShelterCapacityUpdate,
     ShelterCreate,
     ShelterResourcesResponse,
     ShelterResponse,
@@ -309,3 +312,83 @@ def delete_shelter(shelter_id: int) -> None:
         conn.commit()
         if cursor.rowcount == 0:
             raise ShelterNotFoundError(f"Shelter {shelter_id} not found")
+
+
+def _to_capacity_detail(shelter: ShelterResponse) -> ShelterCapacityDetail:
+    rate = (
+        round((shelter.occupied_beds / shelter.total_beds) * 100.0, 2)
+        if shelter.total_beds > 0
+        else 0.0
+    )
+    return ShelterCapacityDetail(
+        shelter_id=shelter.id,
+        name=shelter.name,
+        sector=shelter.sector,
+        total_beds=shelter.total_beds,
+        occupied_beds=shelter.occupied_beds,
+        available_beds=shelter.available_beds,
+        occupancy_rate=rate,
+        operational_status=shelter.operational_status,
+        last_updated=shelter.last_updated,
+    )
+
+
+def get_shelter_capacity_summary() -> ShelterCapacitySummaryResponse:
+    """Aggregate bed capacity and availability across all shelters."""
+    shelters = list_shelters()
+    total_beds = sum(s.total_beds for s in shelters)
+    occupied_beds = sum(s.occupied_beds for s in shelters)
+    available_beds = sum(s.available_beds for s in shelters)
+    occupancy_rate = round((occupied_beds / total_beds) * 100.0, 2) if total_beds > 0 else 0.0
+
+    return ShelterCapacitySummaryResponse(
+        total_shelters=len(shelters),
+        open_shelters=sum(1 for s in shelters if s.operational_status == "open"),
+        full_shelters=sum(1 for s in shelters if s.operational_status == "full"),
+        closed_shelters=sum(1 for s in shelters if s.operational_status == "closed"),
+        total_beds=total_beds,
+        occupied_beds=occupied_beds,
+        available_beds=available_beds,
+        occupancy_rate=occupancy_rate,
+        shelters=[_to_capacity_detail(s) for s in shelters],
+    )
+
+
+def get_shelter_capacity(shelter_id: int) -> ShelterCapacityDetail:
+    """Return bed capacity and occupancy metrics for a single shelter."""
+    return _to_capacity_detail(get_shelter_by_id(shelter_id))
+
+
+def update_shelter_capacity(
+    shelter_id: int,
+    payload: ShelterCapacityUpdate,
+) -> ShelterCapacityDetail:
+    """Update bed capacity or occupancy (via absolute count or bed_delta) for a shelter."""
+    existing = get_shelter_by_id(shelter_id)
+    new_total = payload.total_beds if payload.total_beds is not None else existing.total_beds
+
+    if payload.bed_delta is not None:
+        new_occupied = existing.occupied_beds + payload.bed_delta
+    elif payload.occupied_beds is not None:
+        new_occupied = payload.occupied_beds
+    else:
+        new_occupied = existing.occupied_beds
+
+    if new_occupied < 0:
+        raise ShelterValidationError(
+            f"occupied_beds ({new_occupied}) cannot be negative"
+        )
+    if new_occupied > new_total:
+        raise ShelterValidationError(
+            f"occupied_beds ({new_occupied}) cannot exceed total_beds ({new_total})"
+        )
+
+    updated = update_shelter(
+        shelter_id,
+        ShelterUpdate(
+            total_beds=new_total,
+            occupied_beds=new_occupied,
+            operational_status=payload.operational_status,
+        ),
+    )
+    return _to_capacity_detail(updated)
