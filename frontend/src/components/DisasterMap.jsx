@@ -150,9 +150,7 @@ function DisasterMap({
               Cancel
             </button>
           </div>
-        ) : (
-          <span className="map-demo-pill">Synthetic Demo Scenario · OpenStreetMap</span>
-        )}
+        ) : null}
         <button type="button" className="map-reset-btn" onClick={onResetView}>
           Center Map
         </button>

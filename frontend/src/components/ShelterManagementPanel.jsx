@@ -113,7 +113,7 @@ function ShelterManagementPanel({
         <div>
           <div className="manager-title-row">
             <h2>Shelter Coordination &amp; Resource Management</h2>
-            <span className="demo-badge">SYNTHETIC DEMO DATA</span>
+
           </div>
           <p className="manager-subtitle">{DEMO_DATA_DISCLAIMER}</p>
         </div>

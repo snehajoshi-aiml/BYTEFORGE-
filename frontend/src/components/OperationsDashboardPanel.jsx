@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { DEMO_DATA_DISCLAIMER } from '../data/demoOperationsData'
+import LiveSituationPanel from './LiveSituationPanel'
 
 function formatTimestamp(isoString) {
   if (!isoString) return 'Unknown'
@@ -54,13 +55,17 @@ function OperationsDashboardPanel({
     }
   }
 
+  const [greeting] = useState(() => {
+    const hour = new Date().getHours()
+    return hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'
+  })
+
   return (
     <section className="shelter-manager-page" aria-label="Emergency operations dashboard and alerts">
       <div className="manager-header-bar">
         <div>
           <div className="manager-title-row">
-            <h2>Emergency Operations Center &amp; Alerts</h2>
-            <span className="demo-badge">SYNTHETIC DEMO DATA</span>
+            <h2>{greeting} — Emergency Operations Overview</h2>
           </div>
           <p className="manager-subtitle">{DEMO_DATA_DISCLAIMER}</p>
         </div>
@@ -74,6 +79,8 @@ function OperationsDashboardPanel({
           {loading ? 'Refreshing...' : 'Refresh Stats'}
         </button>
       </div>
+
+      <LiveSituationPanel isOnline={isOnline} />
 
       {!isOnline && (
         <div className="offline-warning-banner" role="alert">

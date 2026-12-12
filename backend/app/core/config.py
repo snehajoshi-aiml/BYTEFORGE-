@@ -11,6 +11,12 @@ class Settings(BaseSettings):
     app_env: str = "development"
     database_path: str = str(BASE_DIR / "data" / "byteforge.db")
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+    auth_secret_key: str = "byteforge-dev-secret-change-in-production"
+    auth_token_ttl_minutes: int = 480
+    login_rate_limit_attempts: int = 5
+    login_rate_limit_window_seconds: int = 300
+    imd_api_key: str = ""
+    live_weather_cache_ttl_seconds: int = 300
 
     model_config = SettingsConfigDict(
         env_file=".env",

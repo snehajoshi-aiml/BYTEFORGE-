@@ -100,7 +100,7 @@ function DashboardSidebar({
   return (
     <aside className="dashboard-sidebar" aria-label="Operations summary and controls">
       <div className="demo-banner" role="note">
-        <span className="demo-badge">DEMO DATA</span>
+
         <p>{DEMO_DATA_DISCLAIMER}</p>
       </div>
 

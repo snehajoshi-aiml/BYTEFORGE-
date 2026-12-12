@@ -9,19 +9,27 @@ import {
   createShelter,
   deleteShelter,
   fetchAlerts,
+  fetchCurrentUser,
   fetchDashboardStats,
   fetchEmergencyContacts,
   fetchHazards,
   fetchHealthStatus,
   fetchRoadNetwork,
   fetchShelters,
+  fetchSosRequests,
   fetchTrackedRoute,
+  fetchVolunteers,
+  getWebSocketUrl,
+  logoutUser,
   rejectHazard,
   resolveAlert,
+  setAuthToken,
   updateShelter,
   verifyHazard,
 } from './api/client'
+import AuthPanel from './components/AuthPanel'
 import BackendStatusBadge from './components/BackendStatusBadge'
+import SosVolunteerPanel from './components/SosVolunteerPanel'
 import DashboardSidebar from './components/DashboardSidebar'
 import DisasterMap from './components/DisasterMap'
 import HazardManagementPanel from './components/HazardManagementPanel'
@@ -1072,10 +1080,209 @@ function App() {
     return [lat, lng]
   }, [routeForm.startLatitude, routeForm.startLongitude])
 
-  const pendingHazardsCount = allHazards.filter((h) => h.status === 'pending').length
   const pendingQueueCount = queuedReports.filter(
     (item) => item.status === 'queued' || item.status === 'failed'
   ).length
+
+  const [authUser, setAuthUser] = useState(null)
+  const [authTokenState, setAuthTokenState] = useState(() => {
+    const stored =
+      window.localStorage.getItem('byteforge_auth_token') ||
+      window.sessionStorage.getItem('byteforge_auth_token')
+    if (stored) setAuthToken(stored)
+    return stored || null
+  })
+  const [authChecking, setAuthChecking] = useState(() => Boolean(authTokenState))
+  const [routePath, setRoutePath] = useState(() => window.location.pathname || '/')
+  const [wsStatus, setWsStatus] = useState('disconnected')
+  const [sosRequests, setSosRequests] = useState([])
+  const [volunteers, setVolunteers] = useState([])
+  const seenEventIdsRef = useRef(new Set())
+
+  const refreshSosAndVolunteers = useCallback(async () => {
+    if (!authTokenState) return
+    try {
+      const [sosData, volData] = await Promise.all([
+        fetchSosRequests(),
+        fetchVolunteers(),
+      ])
+      setSosRequests(Array.isArray(sosData) ? sosData : [])
+      setVolunteers(Array.isArray(volData) ? volData : [])
+    } catch {
+      // Ignore transient errors when offline or unauthenticated
+    }
+  }, [authTokenState])
+
+  useEffect(() => {
+    const handlePopState = () => {
+      setRoutePath(window.location.pathname || '/')
+    }
+    window.addEventListener('popstate', handlePopState)
+    return () => window.removeEventListener('popstate', handlePopState)
+  }, [])
+
+  const navigateTo = useCallback((path) => {
+    if (window.location.pathname !== path) {
+      window.history.pushState({}, '', path)
+    }
+    setRoutePath(path)
+  }, [])
+
+  useEffect(() => {
+    if (!authTokenState) {
+      if (window.location.pathname !== '/login' && window.location.pathname !== '/register') {
+        window.history.replaceState({}, '', '/login')
+      }
+      return
+    }
+    let active = true
+    setAuthToken(authTokenState)
+    fetchCurrentUser()
+      .then((user) => {
+        if (!active) return
+        setAuthUser(user)
+        setAuthChecking(false)
+        if (routePath === '/' || routePath === '/login' || routePath === '/register') {
+          navigateTo('/dashboard')
+        }
+        refreshSosAndVolunteers()
+      })
+      .catch(() => {
+        if (!active) return
+        setAuthToken(null)
+        setAuthTokenState(null)
+        setAuthUser(null)
+        setAuthChecking(false)
+        window.localStorage.removeItem('byteforge_auth_token')
+        window.sessionStorage.removeItem('byteforge_auth_token')
+        navigateTo('/login')
+      })
+    return () => {
+      active = false
+    }
+  }, [authTokenState, navigateTo, refreshSosAndVolunteers, routePath])
+
+  useEffect(() => {
+    if (!authTokenState) return undefined
+    const wsUrl = getWebSocketUrl(authTokenState)
+    if (!wsUrl) return undefined
+
+    let ws = null
+    let heartbeatTimer = null
+    let reconnectTimer = null
+    let closedByCleanup = false
+
+    const connect = () => {
+      if (closedByCleanup) return
+      setWsStatus('connecting')
+      try {
+        ws = new WebSocket(wsUrl)
+      } catch {
+        setWsStatus('disconnected')
+        return
+      }
+
+      ws.onopen = () => {
+        setWsStatus('connected')
+        heartbeatTimer = window.setInterval(() => {
+          if (ws && ws.readyState === WebSocket.OPEN) {
+            ws.send('ping')
+          }
+        }, 25000)
+      }
+
+      ws.onmessage = (event) => {
+        try {
+          const payload = JSON.parse(event.data)
+          if (payload?.event_id) {
+            if (seenEventIdsRef.current.has(payload.event_id)) return
+            seenEventIdsRef.current.add(payload.event_id)
+          }
+          const eventType = payload?.event_type || ''
+          if (eventType.startsWith('hazard.') || eventType.startsWith('shelter.')) {
+            checkHealthAndRecover()
+          } else if (eventType.startsWith('sos.') || eventType.startsWith('volunteer.')) {
+            refreshSosAndVolunteers()
+          }
+        } catch {
+          // Ignore malformed frames
+        }
+      }
+
+      ws.onclose = () => {
+        setWsStatus('disconnected')
+        if (heartbeatTimer) window.clearInterval(heartbeatTimer)
+        if (!closedByCleanup) {
+          reconnectTimer = window.setTimeout(connect, 4000)
+        }
+      }
+    }
+
+    connect()
+    return () => {
+      closedByCleanup = true
+      if (heartbeatTimer) window.clearInterval(heartbeatTimer)
+      if (reconnectTimer) window.clearTimeout(reconnectTimer)
+      if (ws) ws.close()
+      setWsStatus('disconnected')
+    }
+  }, [authTokenState, checkHealthAndRecover, refreshSosAndVolunteers])
+
+  const handleAuthenticated = (authResponse, rememberMe) => {
+    const token = authResponse?.access_token
+    if (!token) return
+    setAuthToken(token)
+    setAuthTokenState(token)
+    setAuthUser(authResponse.user || null)
+    setAuthChecking(false)
+    if (rememberMe) {
+      window.localStorage.setItem('byteforge_auth_token', token)
+      window.sessionStorage.removeItem('byteforge_auth_token')
+    } else {
+      window.sessionStorage.setItem('byteforge_auth_token', token)
+      window.localStorage.removeItem('byteforge_auth_token')
+    }
+    navigateTo('/dashboard')
+  }
+
+  const handleLogout = async () => {
+    try {
+      await logoutUser()
+    } catch {
+      // Proceed with local sign-out even if offline
+    }
+    setAuthToken(null)
+    setAuthTokenState(null)
+    setAuthUser(null)
+    setAuthChecking(false)
+    setSosRequests([])
+    setVolunteers([])
+    window.localStorage.removeItem('byteforge_auth_token')
+    window.sessionStorage.removeItem('byteforge_auth_token')
+    navigateTo('/login')
+  }
+
+  if (authChecking) {
+    return (
+      <div className="auth-loading-screen" role="status" aria-live="polite">
+        <div className="brand-badge">BYTEFORGE</div>
+        <p>Verifying secure session...</p>
+      </div>
+    )
+  }
+
+  if (!authUser) {
+    return (
+      <AuthPanel
+        initialMode={routePath === '/register' ? 'register' : 'login'}
+        onModeChange={(nextMode) => {
+          if (nextMode === 'register') navigateTo('/register')
+          else if (nextMode === 'login') navigateTo('/login')
+        }}
+        onAuthenticated={handleAuthenticated}
+      />
+    )
+  }
 
   return (
     <div className="app-frame">
@@ -1084,7 +1291,6 @@ function App() {
           <span className="brand-badge">BYTEFORGE</span>
           <div className="brand-titles">
             <h1>Disaster Relief Shelter Coordination &amp; Flood-Safe Route Navigator</h1>
-            <p>Phase 5 Offline Mode &amp; Sync · IndexedDB Cache + FastAPI SQLite</p>
           </div>
         </div>
 
@@ -1105,7 +1311,7 @@ function App() {
               setActiveView('shelters')
             }}
           >
-            Shelters ({allShelters.length})
+            Shelters
           </button>
           <button
             type="button"
@@ -1116,7 +1322,7 @@ function App() {
               setActiveView('hazards')
             }}
           >
-            Hazards &amp; Verify ({pendingHazardsCount} pending)
+            Hazard Management
           </button>
           <button
             type="button"
@@ -1127,7 +1333,7 @@ function App() {
               setActiveView('offline')
             }}
           >
-            Offline &amp; Sync {pendingQueueCount > 0 ? `(${pendingQueueCount})` : ''}
+            Offline &amp; Sync
           </button>
           <button
             type="button"
@@ -1139,9 +1345,33 @@ function App() {
               refreshOperationsOverview()
             }}
           >
-            Ops &amp; Alerts
+            Overview
+          </button>
+          <button
+            type="button"
+            className={`nav-view-btn ${activeView === 'sos' ? 'nav-view-btn--active' : ''}`}
+            onClick={() => {
+              setIsPickingLocation(false)
+              setIsPickingRouteStart(false)
+              setActiveView('sos')
+              refreshSosAndVolunteers()
+            }}
+          >
+            SOS &amp; Dispatch
           </button>
         </nav>
+
+        <div className="topbar-auth-group">
+          <div className="user-pill">
+            <span className="ws-dot" data-status={wsStatus} title={`WebSocket: ${wsStatus}`} />
+            <span>
+              {authUser.full_name} ({authUser.role.replace('_', ' ')})
+            </span>
+            <button type="button" className="nav-view-btn" onClick={handleLogout}>
+              Logout
+            </button>
+          </div>
+        </div>
 
         <BackendStatusBadge
           browserOnline={browserOnline}
@@ -1324,6 +1554,18 @@ function App() {
               await resolveAlert(id)
               await refreshOperationsOverview()
             }}
+          />
+        </main>
+      )}
+
+      {activeView === 'sos' && (
+        <main className="manager-workspace">
+          <SosVolunteerPanel
+            user={authUser}
+            sosRequests={sosRequests}
+            volunteers={volunteers}
+            onRefresh={refreshSosAndVolunteers}
+            isOffline={!isOnline}
           />
         </main>
       )}

@@ -50,7 +50,7 @@ function OfflineSyncPanel({
         <div>
           <div className="manager-title-row">
             <h2>Offline Cache, Sync Queue &amp; Emergency Contacts</h2>
-            <span className="demo-badge">SYNTHETIC DEMO DATA</span>
+
           </div>
           <p className="manager-subtitle">{DEMO_DATA_DISCLAIMER}</p>
         </div>

@@ -1,5 +1,26 @@
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
 
+let authToken = null
+
+export function setAuthToken(token) {
+  authToken = token || null
+}
+
+export function getAuthToken() {
+  return authToken
+}
+
+export function getWebSocketUrl(token) {
+  const activeToken = token || authToken
+  if (!activeToken) return null
+  if (API_BASE_URL) {
+    const wsBase = API_BASE_URL.replace(/^http/, 'ws')
+    return `${wsBase}/api/ws?token=${encodeURIComponent(activeToken)}`
+  }
+  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
+  return `${protocol}//${window.location.host}/api/ws?token=${encodeURIComponent(activeToken)}`
+}
+
 function formatApiErrorDetail(detail, fallbackMessage) {
   if (typeof detail === 'string' && detail.trim()) {
     return detail
@@ -26,6 +47,7 @@ async function requestJson(path, options = {}) {
       headers: {
         Accept: 'application/json',
         ...(restOptions.body ? { 'Content-Type': 'application/json' } : {}),
+        ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
         ...headers,
       },
     })
@@ -221,4 +243,78 @@ export function acknowledgeAlert(id) {
 
 export function resolveAlert(id) {
   return requestJson(`/api/alerts/${id}/resolve`, { method: 'POST' })
+}
+
+// --- Authentication & RBAC ---
+
+export function loginUser(payload) {
+  return requestJson('/api/auth/login', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export function registerUser(payload) {
+  return requestJson('/api/auth/register', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export function fetchCurrentUser(signal) {
+  return requestJson('/api/auth/me', { method: 'GET', signal })
+}
+
+export function logoutUser() {
+  return requestJson('/api/auth/logout', { method: 'POST' })
+}
+
+export function forgotPassword(email) {
+  return requestJson('/api/auth/forgot-password', {
+    method: 'POST',
+    body: JSON.stringify({ email }),
+  })
+}
+
+// --- SOS Rescue & Volunteer Dispatch (Simulated) ---
+
+export function fetchSosRequests(signal) {
+  return requestJson('/api/sos', { method: 'GET', signal })
+}
+
+export function createSosRequest(payload) {
+  return requestJson('/api/sos', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export function fetchVolunteers(signal) {
+  return requestJson('/api/volunteers', { method: 'GET', signal })
+}
+
+export function assignVolunteer(volunteerId, sosId) {
+  return requestJson(`/api/volunteers/${volunteerId}/assign`, {
+    method: 'POST',
+    body: JSON.stringify({ sos_id: sosId }),
+  })
+}
+
+export function updateVolunteerTaskStatus(volunteerId, status) {
+  return requestJson(`/api/volunteers/${volunteerId}/task-status`, {
+    method: 'POST',
+    body: JSON.stringify({ status }),
+  })
+}
+
+
+// --- Live External Weather & Official Alert Status ---
+
+export function fetchLiveSituation({ lat = 15.3647, lon = 75.124, forceRefresh = false } = {}, signal) {
+  const params = new URLSearchParams({
+    lat: String(lat),
+    lon: String(lon),
+    force_refresh: String(Boolean(forceRefresh)),
+  })
+  return requestJson(`/api/live/situation?${params.toString()}`, { method: 'GET', signal })
 }

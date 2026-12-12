@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 
+from app.schemas.auth import UserProfile
 from app.schemas.shelter import (
     OperationalStatus,
     ShelterCapacityDetail,
@@ -13,6 +14,8 @@ from app.schemas.shelter import (
     ShelterResponse,
     ShelterUpdate,
 )
+from app.services.auth_service import require_roles
+from app.services.realtime_manager import realtime_manager
 from app.services.shelter_service import (
     ShelterNotFoundError,
     ShelterValidationError,
@@ -61,10 +64,17 @@ def get_single_shelter_capacity(shelter_id: int) -> ShelterCapacityDetail:
 def modify_shelter_capacity(
     shelter_id: int,
     payload: ShelterCapacityUpdate,
+    _: UserProfile | None = Depends(require_roles("shelter_admin", "emergency_coordinator")),
 ) -> ShelterCapacityDetail:
     """Update shelter bed capacity, occupied beds, or bed delta."""
     try:
-        return update_shelter_capacity(shelter_id, payload)
+        detail = update_shelter_capacity(shelter_id, payload)
+        realtime_manager.broadcast_from_sync(
+            "shelter.capacity_updated",
+            shelter_id,
+            detail.model_dump(),
+        )
+        return detail
     except ShelterNotFoundError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -90,16 +100,39 @@ def get_shelter(shelter_id: int) -> ShelterResponse:
 
 
 @router.post("", response_model=ShelterResponse, status_code=status.HTTP_201_CREATED)
-def register_shelter(payload: ShelterCreate) -> ShelterResponse:
+def register_shelter(
+    payload: ShelterCreate,
+    _: UserProfile | None = Depends(require_roles("shelter_admin", "emergency_coordinator")),
+) -> ShelterResponse:
     """Create a new shelter and its resource inventory."""
-    return create_shelter(payload)
+    created = create_shelter(payload)
+    realtime_manager.broadcast_from_sync(
+        "shelter.created",
+        created.id,
+        {"id": created.id, "name": created.name, "operational_status": created.operational_status},
+    )
+    return created
 
 
 @router.put("/{shelter_id}", response_model=ShelterResponse)
-def modify_shelter(shelter_id: int, payload: ShelterUpdate) -> ShelterResponse:
+def modify_shelter(
+    shelter_id: int,
+    payload: ShelterUpdate,
+    _: UserProfile | None = Depends(require_roles("shelter_admin", "emergency_coordinator")),
+) -> ShelterResponse:
     """Update shelter details, bed occupancy, status, or resource quantities."""
     try:
-        return update_shelter(shelter_id, payload)
+        updated = update_shelter(shelter_id, payload)
+        realtime_manager.broadcast_from_sync(
+            "shelter.updated",
+            shelter_id,
+            {
+                "id": updated.id,
+                "available_beds": updated.available_beds,
+                "operational_status": updated.operational_status,
+            },
+        )
+        return updated
     except ShelterNotFoundError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -113,7 +146,10 @@ def modify_shelter(shelter_id: int, payload: ShelterUpdate) -> ShelterResponse:
 
 
 @router.delete("/{shelter_id}")
-def remove_shelter(shelter_id: int) -> dict[str, object]:
+def remove_shelter(
+    shelter_id: int,
+    _: UserProfile | None = Depends(require_roles("shelter_admin", "emergency_coordinator")),
+) -> dict[str, object]:
     """Delete a shelter and its resource inventory."""
     try:
         delete_shelter(shelter_id)
@@ -123,4 +159,5 @@ def remove_shelter(shelter_id: int) -> dict[str, object]:
             detail=str(exc),
         ) from exc
 
+    realtime_manager.broadcast_from_sync("shelter.deleted", shelter_id, {"id": shelter_id})
     return {"status": "deleted", "id": shelter_id}

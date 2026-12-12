@@ -116,6 +116,64 @@ CREATE TABLE IF NOT EXISTS road_segments (
     FOREIGN KEY (target_node) REFERENCES road_nodes(id)
 );
 
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    email TEXT NOT NULL UNIQUE,
+    full_name TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    role TEXT NOT NULL CHECK (role IN ('citizen', 'emergency_coordinator', 'shelter_admin', 'rescue_volunteer')),
+    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+    is_demo INTEGER NOT NULL DEFAULT 0 CHECK (is_demo IN (0, 1)),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS user_sessions (
+    jti TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    expires_at TEXT NOT NULL,
+    revoked INTEGER NOT NULL DEFAULT 0 CHECK (revoked IN (0, 1)),
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS login_attempts (
+    attempt_key TEXT PRIMARY KEY,
+    failed_count INTEGER NOT NULL DEFAULT 0,
+    window_start TEXT NOT NULL,
+    locked_until TEXT
+);
+
+CREATE TABLE IF NOT EXISTS sos_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    latitude REAL NOT NULL CHECK (latitude >= -90.0 AND latitude <= 90.0),
+    longitude REAL NOT NULL CHECK (longitude >= -180.0 AND longitude <= 180.0),
+    people_count INTEGER NOT NULL CHECK (people_count >= 1),
+    urgency TEXT NOT NULL CHECK (urgency IN ('low', 'medium', 'high', 'critical')),
+    medical_needs TEXT NOT NULL DEFAULT '',
+    contact_info TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL CHECK (status IN ('open', 'assigned', 'in_progress', 'rescued', 'cancelled')),
+    reporter_user_id INTEGER,
+    assigned_volunteer_id INTEGER,
+    is_demo INTEGER NOT NULL DEFAULT 1 CHECK (is_demo IN (0, 1)),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS volunteers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    skills TEXT NOT NULL DEFAULT '',
+    latitude REAL NOT NULL CHECK (latitude >= -90.0 AND latitude <= 90.0),
+    longitude REAL NOT NULL CHECK (longitude >= -180.0 AND longitude <= 180.0),
+    availability TEXT NOT NULL CHECK (availability IN ('available', 'assigned', 'off_duty')),
+    current_sos_id INTEGER,
+    task_status TEXT NOT NULL DEFAULT 'idle' CHECK (task_status IN ('idle', 'dispatched', 'en_route', 'on_site', 'completed')),
+    is_demo INTEGER NOT NULL DEFAULT 1 CHECK (is_demo IN (0, 1)),
+    updated_at TEXT NOT NULL
+);
+
 CREATE VIEW IF NOT EXISTS roads AS
 SELECT
     id,
@@ -680,6 +738,131 @@ def _seed_demo_alerts(conn: sqlite3.Connection) -> None:
     )
 
 
+def _seed_demo_users(conn: sqlite3.Connection) -> None:
+    """Seed clearly labelled demonstration accounts for all 4 RBAC roles."""
+    already_seeded = conn.execute(
+        "SELECT value FROM app_metadata WHERE key = 'seeded_demo_users'"
+    ).fetchone()
+    if already_seeded is not None:
+        return
+
+    from app.core.security import hash_password
+
+    demo_accounts = [
+        ("citizen@byteforge.demo", "Asha Patil (Demo Citizen)", "Citizen@123", "citizen"),
+        (
+            "coordinator@byteforge.demo",
+            "Ravi Kulkarni (Demo Coordinator)",
+            "Coord@123",
+            "emergency_coordinator",
+        ),
+        (
+            "shelter@byteforge.demo",
+            "Meera Joshi (Demo Shelter Admin)",
+            "Shelter@123",
+            "shelter_admin",
+        ),
+        (
+            "volunteer@byteforge.demo",
+            "Vikram Desai (Demo Volunteer)",
+            "Volunteer@123",
+            "rescue_volunteer",
+        ),
+    ]
+    now = utc_now_iso()
+    for email, full_name, password, role in demo_accounts:
+        existing = conn.execute(
+            "SELECT 1 FROM users WHERE email = ?", (email,)
+        ).fetchone()
+        if existing is None:
+            conn.execute(
+                """
+                INSERT INTO users (
+                    email, full_name, password_hash, role, is_active, is_demo, created_at, updated_at
+                )
+                VALUES (?, ?, ?, ?, 1, 1, ?, ?)
+                """,
+                (email, full_name, hash_password(password), role, now, now),
+            )
+
+    conn.execute(
+        """
+        INSERT OR REPLACE INTO app_metadata (key, value)
+        VALUES ('seeded_demo_users', '1')
+        """
+    )
+
+
+def _seed_demo_sos_and_volunteers(conn: sqlite3.Connection) -> None:
+    """Seed clearly labelled simulated volunteers and SOS requests."""
+    already_seeded = conn.execute(
+        "SELECT value FROM app_metadata WHERE key = 'seeded_demo_sos_volunteers'"
+    ).fetchone()
+    if already_seeded is not None:
+        return
+
+    now = utc_now_iso()
+    if conn.execute("SELECT COUNT(*) FROM volunteers").fetchone()[0] == 0:
+        demo_volunteers = [
+            ("Vikram Desai (Demo)", "Boat Rescue, First Aid", 15.3660, 75.1200, "available"),
+            ("Sneha Rao (Demo)", "Medical Triage, Swift Water", 15.3580, 75.1120, "available"),
+            ("Kiran Naik (Demo)", "Heavy Debris Clearance", 15.3690, 75.1380, "available"),
+        ]
+        for name, skills, lat, lng, avail in demo_volunteers:
+            conn.execute(
+                """
+                INSERT INTO volunteers (
+                    name, skills, latitude, longitude, availability,
+                    current_sos_id, task_status, is_demo, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, NULL, 'idle', 1, ?)
+                """,
+                (name, skills, lat, lng, avail, now),
+            )
+
+    if conn.execute("SELECT COUNT(*) FROM sos_requests").fetchone()[0] == 0:
+        demo_sos = [
+            (
+                15.3692,
+                75.1340,
+                4,
+                "high",
+                "Elderly mobility assistance",
+                "+1-555-0181 (Demo)",
+                "Family stranded near Unkal Nala underpass (Simulated Demo).",
+                "open",
+            ),
+            (
+                15.3548,
+                75.1150,
+                2,
+                "medium",
+                "Insulin supply needed",
+                "+1-555-0182 (Demo)",
+                "Two residents requesting transport near Channamma Circle (Simulated Demo).",
+                "open",
+            ),
+        ]
+        for lat, lng, people, urgency, med, contact, desc, st in demo_sos:
+            conn.execute(
+                """
+                INSERT INTO sos_requests (
+                    latitude, longitude, people_count, urgency, medical_needs,
+                    contact_info, description, status, is_demo, created_at, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+                """,
+                (lat, lng, people, urgency, med, contact, desc, st, now, now),
+            )
+
+    conn.execute(
+        """
+        INSERT OR REPLACE INTO app_metadata (key, value)
+        VALUES ('seeded_demo_sos_volunteers', '1')
+        """
+    )
+
+
 def _seed_demo_road_network(conn: sqlite3.Connection) -> None:
     """Seed synthetic road nodes, weighted segments, and documented hazard links once."""
     already_seeded = conn.execute(
@@ -754,6 +937,8 @@ def init_database(db_path: Path | None = None) -> Path:
         _seed_demo_road_network(conn)
         _seed_demo_contacts(conn)
         _seed_demo_alerts(conn)
+        _seed_demo_users(conn)
+        _seed_demo_sos_and_volunteers(conn)
         conn.commit()
     return target
 
