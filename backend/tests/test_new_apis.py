@@ -10,32 +10,51 @@ def _make_client(tmp_path: Path, monkeypatch) -> TestClient:
     monkeypatch.setattr(settings, "database_path", str(test_db))
     return TestClient(create_app())
 
+def _admin_headers(client: TestClient) -> dict[str, str]:
+    response = client.post(
+        "/api/auth/login",
+        json={
+            "email": "shelter@byteforge.demo",
+            "password": "Shelter@123",
+        },
+    )
+    assert response.status_code == 200
+    token = response.json()["access_token"]
+    return {"Authorization": f"Bearer {token}"}
 
 def test_shelter_capacity_endpoints(tmp_path: Path, monkeypatch) -> None:
     """Shelter Capacity API tracks totals, occupancy rates, and bed_delta updates."""
     with _make_client(tmp_path, monkeypatch) as client:
-        summary = client.get("/api/shelters/capacity")
+        headers = _admin_headers(client)
+        summary = client.get("/api/shelters/capacity", headers=headers)
         assert summary.status_code == 200
         s_data = summary.json()
         assert s_data["total_shelters"] == 6
         assert s_data["total_beds"] == 790
         assert s_data["available_beds"] == 319
 
-        detail = client.get("/api/shelters/1/capacity")
+        detail = client.get("/api/shelters/1/capacity", headers=headers)
         assert detail.status_code == 200
         assert detail.json()["available_beds"] == 142
+        
+        # Anonymous capacity updates must be rejected.
+        anonymous_update = client.patch(
+            "/api/shelters/1/capacity",
+            json={"bed_delta": 1},
+        )
+        assert anonymous_update.status_code == 401
 
         # Check in 10 evacuees via bed_delta
-        checked_in = client.patch("/api/shelters/1/capacity", json={"bed_delta": 10})
+        checked_in = client.patch("/api/shelters/1/capacity", json={"bed_delta": 10}, headers=headers)
         assert checked_in.status_code == 200
         assert checked_in.json()["occupied_beds"] == 48
         assert checked_in.json()["available_beds"] == 132
 
         # Exceeding total_beds is rejected
-        too_many = client.patch("/api/shelters/1/capacity", json={"bed_delta": 500})
+        too_many = client.patch("/api/shelters/1/capacity", json={"bed_delta": 500}, headers=headers)
         assert too_many.status_code == 422
 
-        assert client.get("/api/shelters/99999/capacity").status_code == 404
+        assert client.get("/api/shelters/99999/capacity", headers=headers).status_code == 404
 
 
 def test_road_network_crud_and_accessibility_endpoints(
@@ -43,17 +62,18 @@ def test_road_network_crud_and_accessibility_endpoints(
 ) -> None:
     """Road Network API stores nodes/segments and enforces hazard-block conflicts."""
     with _make_client(tmp_path, monkeypatch) as client:
-        roads = client.get("/api/roads")
+        headers = _admin_headers(client)
+        roads = client.get("/api/roads", headers=headers)
         assert roads.status_code == 200
         assert len(roads.json()) == 22
 
-        accessible_only = client.get("/api/roads", params={"accessible": True}).json()
-        blocked_only = client.get("/api/roads", params={"accessible": False}).json()
+        accessible_only = client.get("/api/roads", params={"accessible": True}, headers=headers).json()
+        blocked_only = client.get("/api/roads", params={"accessible": False}, headers=headers).json()
         assert len(accessible_only) == 18
         assert len(blocked_only) == 4
 
         # Cannot mark SEG-03 accessible while verified Hazard #1 blocks it
-        conflict = client.patch("/api/roads/SEG-03/accessibility", json={"accessible": True})
+        conflict = client.patch("/api/roads/SEG-03/accessibility", json={"accessible": True}, headers=headers)
         assert conflict.status_code == 409
 
         # Create a new node and road segment
@@ -84,13 +104,13 @@ def test_road_network_crud_and_accessibility_endpoints(
         assert seg_resp.json()["distance_km"] > 0
 
         # Toggle accessibility off then delete
-        closed = client.patch("/api/roads/SEG-99/accessibility", json={"accessible": False})
+        closed = client.patch("/api/roads/SEG-99/accessibility", json={"accessible": False}, headers=headers)
         assert closed.status_code == 200
         assert closed.json()["accessible"] is False
         assert closed.json()["blocked"] is True
 
-        assert client.delete("/api/roads/SEG-99").status_code == 200
-        assert client.get("/api/roads/SEG-99").status_code == 404
+        assert client.delete("/api/roads/SEG-99", headers=headers).status_code == 200
+        assert client.get("/api/roads/SEG-99", headers=headers).status_code == 404
 
 
 def test_dijkstra_astar_and_compare_route_endpoints(
@@ -105,9 +125,10 @@ def test_dijkstra_astar_and_compare_route_endpoints(
             "travel_mode": "vehicle",
         }
 
-        d_resp = client.post("/api/routes/dijkstra", json=payload)
-        a_resp = client.post("/api/routes/astar", json=payload)
-        c_resp = client.post("/api/routes/compare", json=payload)
+        headers = _admin_headers(client)
+        d_resp = client.post("/api/routes/dijkstra", json=payload, headers=headers)
+        a_resp = client.post("/api/routes/astar", json=payload, headers=headers)
+        c_resp = client.post("/api/routes/compare", json=payload, headers=headers)
 
         assert d_resp.status_code == 200
         assert a_resp.status_code == 200
@@ -123,7 +144,8 @@ def test_dijkstra_astar_and_compare_route_endpoints(
 def test_emergency_alerts_crud_lifecycle(tmp_path: Path, monkeypatch) -> None:
     """Emergency Alerts API supports creation, filtering, acknowledge, resolve, and delete."""
     with _make_client(tmp_path, monkeypatch) as client:
-        seeded = client.get("/api/alerts")
+        headers = _admin_headers(client)
+        seeded = client.get("/api/alerts", headers=headers)
         assert seeded.status_code == 200
         assert len(seeded.json()) == 3
 
@@ -141,17 +163,17 @@ def test_emergency_alerts_crud_lifecycle(tmp_path: Path, monkeypatch) -> None:
         alert_id = created.json()["id"]
         assert created.json()["status"] == "active"
 
-        ack = client.post(f"/api/alerts/{alert_id}/acknowledge")
+        ack = client.post(f"/api/alerts/{alert_id}/acknowledge", headers=headers)
         assert ack.status_code == 200
         assert ack.json()["status"] == "acknowledged"
 
-        res = client.post(f"/api/alerts/{alert_id}/resolve")
+        res = client.post(f"/api/alerts/{alert_id}/resolve", headers=headers)
         assert res.status_code == 200
         assert res.json()["status"] == "resolved"
         assert res.json()["resolved_at"] is not None
 
-        assert client.delete(f"/api/alerts/{alert_id}").status_code == 200
-        assert client.get(f"/api/alerts/{alert_id}").status_code == 404
+        assert client.delete(f"/api/alerts/{alert_id}", headers=headers).status_code == 200
+        assert client.get(f"/api/alerts/{alert_id}", headers=headers).status_code == 404
 
 
 def test_emergency_contacts_crud_and_dashboard_stats(

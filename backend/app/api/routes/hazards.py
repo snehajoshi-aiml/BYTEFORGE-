@@ -67,6 +67,7 @@ def submit_hazard_report(
             "emergency_coordinator",
             "shelter_admin",
             "rescue_volunteer",
+            allow_anonymous=True,
         )
     ),
 ) -> HazardResponse:

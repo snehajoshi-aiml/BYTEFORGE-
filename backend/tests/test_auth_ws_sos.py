@@ -109,6 +109,33 @@ def test_rbac_enforcement_across_roles(tmp_path: Path, monkeypatch) -> None:
         citizen_token = _login(client, "citizen@byteforge.demo", "Citizen@123")
         coord_token = _login(client, "coordinator@byteforge.demo", "Coord@123")
         shelter_token = _login(client, "shelter@byteforge.demo", "Shelter@123")
+                # Anonymous users must not access protected mutation endpoints.
+        anonymous_hazard = client.post("/api/hazards/5/verify")
+        assert anonymous_hazard.status_code == 401
+
+        anonymous_shelter = client.post(
+            "/api/shelters",
+            json={
+                "name": "Anonymous Shelter",
+                "latitude": 15.36,
+                "longitude": 75.12,
+                "total_beds": 20,
+                "occupied_beds": 0,
+            },
+        )
+        assert anonymous_shelter.status_code == 401
+
+        anonymous_sos = client.post(
+            "/api/sos",
+            json={
+                "latitude": 15.3620,
+                "longitude": 75.1210,
+                "people_count": 2,
+                "urgency": "high",
+                "contact_info": "+1-555-0177",
+            },
+        )
+        assert anonymous_sos.status_code == 401
 
         # Citizen cannot verify a pending hazard (id=5 is seeded pending)
         verify_denied = client.post(
