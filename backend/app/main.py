@@ -3,7 +3,11 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api.routes.contacts import router as contacts_router
+from app.api.routes.hazards import router as hazards_router
 from app.api.routes.health import router as health_router
+from app.api.routes.routes import router as routes_router
+from app.api.routes.shelters import router as shelters_router
 from app.core.config import settings
 from app.db.database import init_database
 
@@ -33,6 +37,10 @@ def create_app() -> FastAPI:
     )
 
     application.include_router(health_router, prefix="/api")
+    application.include_router(shelters_router, prefix="/api")
+    application.include_router(hazards_router, prefix="/api")
+    application.include_router(routes_router, prefix="/api")
+    application.include_router(contacts_router, prefix="/api")
     return application
 
 

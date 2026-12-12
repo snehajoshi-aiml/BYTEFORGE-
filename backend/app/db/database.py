@@ -1,18 +1,606 @@
+from __future__ import annotations
+
+import json
+import math
 import sqlite3
 from collections.abc import Generator
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 
 from app.core.config import settings
 
+SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS app_metadata (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS shelters (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    sector TEXT NOT NULL DEFAULT '',
+    latitude REAL NOT NULL CHECK (latitude >= -90.0 AND latitude <= 90.0),
+    longitude REAL NOT NULL CHECK (longitude >= -180.0 AND longitude <= 180.0),
+    total_beds INTEGER NOT NULL CHECK (total_beds >= 0),
+    occupied_beds INTEGER NOT NULL CHECK (occupied_beds >= 0 AND occupied_beds <= total_beds),
+    facilities_json TEXT NOT NULL DEFAULT '[]',
+    operational_status TEXT NOT NULL CHECK (operational_status IN ('open', 'full', 'closed')),
+    is_demo INTEGER NOT NULL DEFAULT 1 CHECK (is_demo IN (0, 1)),
+    last_updated TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS shelter_resources (
+    shelter_id INTEGER PRIMARY KEY,
+    food_units INTEGER NOT NULL DEFAULT 0 CHECK (food_units >= 0),
+    water_liters INTEGER NOT NULL DEFAULT 0 CHECK (water_liters >= 0),
+    medical_kits INTEGER NOT NULL DEFAULT 0 CHECK (medical_kits >= 0),
+    last_updated TEXT NOT NULL,
+    FOREIGN KEY (shelter_id) REFERENCES shelters(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS hazards (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    hazard_type TEXT NOT NULL CHECK (hazard_type IN ('flooded_road', 'blocked_bridge', 'power_line')),
+    latitude REAL NOT NULL CHECK (latitude >= -90.0 AND latitude <= 90.0),
+    longitude REAL NOT NULL CHECK (longitude >= -180.0 AND longitude <= 180.0),
+    severity TEXT NOT NULL CHECK (severity IN ('low', 'medium', 'high', 'critical')),
+    description TEXT NOT NULL,
+    reporter_name TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('pending', 'verified', 'rejected', 'cleared')),
+    road_segment_id TEXT,
+    client_request_id TEXT,
+    verified_by TEXT,
+    verification_notes TEXT NOT NULL DEFAULT '',
+    verified_at TEXT,
+    is_demo INTEGER NOT NULL DEFAULT 1 CHECK (is_demo IN (0, 1)),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS emergency_contacts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    agency_name TEXT NOT NULL,
+    role TEXT NOT NULL,
+    phone TEXT NOT NULL,
+    channel TEXT NOT NULL,
+    availability TEXT NOT NULL,
+    is_demo INTEGER NOT NULL DEFAULT 1 CHECK (is_demo IN (0, 1))
+);
+
+CREATE TABLE IF NOT EXISTS road_nodes (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    latitude REAL NOT NULL CHECK (latitude >= -90.0 AND latitude <= 90.0),
+    longitude REAL NOT NULL CHECK (longitude >= -180.0 AND longitude <= 180.0),
+    is_demo INTEGER NOT NULL DEFAULT 1 CHECK (is_demo IN (0, 1))
+);
+
+CREATE TABLE IF NOT EXISTS road_segments (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    source_node TEXT NOT NULL,
+    target_node TEXT NOT NULL,
+    distance_km REAL NOT NULL CHECK (distance_km >= 0),
+    road_condition TEXT NOT NULL,
+    base_blocked INTEGER NOT NULL DEFAULT 0 CHECK (base_blocked IN (0, 1)),
+    is_demo INTEGER NOT NULL DEFAULT 1 CHECK (is_demo IN (0, 1)),
+    FOREIGN KEY (source_node) REFERENCES road_nodes(id),
+    FOREIGN KEY (target_node) REFERENCES road_nodes(id)
+);
+"""
+
+DEMO_SEED_SHELTERS = [
+    {
+        "name": "North Ridge Community Relief Center (Demo)",
+        "sector": "Sector A — North Highland",
+        "latitude": 28.6475,
+        "longitude": 77.2115,
+        "total_beds": 180,
+        "occupied_beds": 38,
+        "facilities": ["Medical First Aid", "Backup Generator", "Potable Water"],
+        "operational_status": "open",
+        "food_units": 620,
+        "water_liters": 1400,
+        "medical_kits": 45,
+    },
+    {
+        "name": "Central Civic Auditorium Shelter (Demo)",
+        "sector": "Sector B — Midtown",
+        "latitude": 28.6315,
+        "longitude": 77.2195,
+        "total_beds": 150,
+        "occupied_beds": 86,
+        "facilities": ["Family Quarters", "Food Distribution", "Charging Station"],
+        "operational_status": "open",
+        "food_units": 480,
+        "water_liters": 1150,
+        "medical_kits": 32,
+    },
+    {
+        "name": "Eastside Polytechnic Evacuation Hub (Demo)",
+        "sector": "Sector C — East Terrace",
+        "latitude": 28.6348,
+        "longitude": 77.2465,
+        "total_beds": 120,
+        "occupied_beds": 102,
+        "facilities": ["Medical First Aid", "Pet-Friendly Wing"],
+        "operational_status": "open",
+        "food_units": 290,
+        "water_liters": 760,
+        "medical_kits": 28,
+    },
+    {
+        "name": "South Basin High School Shelter (Demo)",
+        "sector": "Sector D — South Plain",
+        "latitude": 28.6062,
+        "longitude": 77.2098,
+        "total_beds": 140,
+        "occupied_beds": 45,
+        "facilities": ["Wheelchair Access", "Backup Generator", "Food Distribution"],
+        "operational_status": "open",
+        "food_units": 510,
+        "water_liters": 1280,
+        "medical_kits": 36,
+    },
+    {
+        "name": "Westgate Sports Complex Refuge (Demo)",
+        "sector": "Sector E — West Crossing",
+        "latitude": 28.6238,
+        "longitude": 77.1935,
+        "total_beds": 90,
+        "occupied_beds": 90,
+        "facilities": ["Emergency Triage", "Potable Water"],
+        "operational_status": "full",
+        "food_units": 340,
+        "water_liters": 820,
+        "medical_kits": 40,
+    },
+    {
+        "name": "Hillcrest Municipal Hall Shelter (Demo)",
+        "sector": "Sector F — Upper Bank",
+        "latitude": 28.6132,
+        "longitude": 77.2392,
+        "total_beds": 110,
+        "occupied_beds": 0,
+        "facilities": ["Communication Relay", "Backup Generator"],
+        "operational_status": "closed",
+        "food_units": 200,
+        "water_liters": 600,
+        "medical_kits": 20,
+    },
+]
+
+
+def utc_now_iso() -> str:
+    """Return current UTC timestamp formatted as ISO-8601."""
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _seed_demo_shelters(conn: sqlite3.Connection) -> None:
+    """Seed clearly labelled synthetic demonstration shelters once per database."""
+    already_seeded = conn.execute(
+        "SELECT value FROM app_metadata WHERE key = 'seeded_demo_shelters'"
+    ).fetchone()
+    if already_seeded is not None:
+        return
+
+    existing_count = conn.execute("SELECT COUNT(*) FROM shelters").fetchone()[0]
+    if existing_count == 0:
+        now = utc_now_iso()
+        for item in DEMO_SEED_SHELTERS:
+            cursor = conn.execute(
+                """
+                INSERT INTO shelters (
+                    name, sector, latitude, longitude,
+                    total_beds, occupied_beds, facilities_json,
+                    operational_status, is_demo, last_updated
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+                """,
+                (
+                    item["name"],
+                    item["sector"],
+                    item["latitude"],
+                    item["longitude"],
+                    item["total_beds"],
+                    item["occupied_beds"],
+                    json.dumps(item["facilities"]),
+                    item["operational_status"],
+                    now,
+                ),
+            )
+            conn.execute(
+                """
+                INSERT INTO shelter_resources (
+                    shelter_id, food_units, water_liters, medical_kits, last_updated
+                )
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    cursor.lastrowid,
+                    item["food_units"],
+                    item["water_liters"],
+                    item["medical_kits"],
+                    now,
+                ),
+            )
+
+    conn.execute(
+        """
+        INSERT OR REPLACE INTO app_metadata (key, value)
+        VALUES ('seeded_demo_shelters', '1')
+        """
+    )
+
+
+DEMO_SEED_HAZARDS = [
+    {
+        "title": "Riverfront Arterial Underpass Flooding (Demo)",
+        "hazard_type": "flooded_road",
+        "latitude": 28.6382,
+        "longitude": 77.2335,
+        "severity": "critical",
+        "description": "Simulated 1.1m standing floodwater across both lanes; impassable for evacuee vehicles.",
+        "reporter_name": "Demo Field Unit A",
+        "status": "verified",
+        "road_segment_id": "SEG-03",
+        "verified_by": "Demo Coordinator",
+        "verification_notes": "Confirmed via synthetic patrol log; road closed for routing.",
+    },
+    {
+        "title": "East Canal Crossing Structural Closure (Demo)",
+        "hazard_type": "blocked_bridge",
+        "latitude": 28.6272,
+        "longitude": 77.2432,
+        "severity": "high",
+        "description": "Simulated bridge closure due to flood debris accumulation against support piers.",
+        "reporter_name": "Demo Bridge Patrol",
+        "status": "verified",
+        "road_segment_id": "SEG-06",
+        "verified_by": "Demo Coordinator",
+        "verification_notes": "Barricades deployed in synthetic scenario.",
+    },
+    {
+        "title": "Midtown Feeder Line Downed Poles (Demo)",
+        "hazard_type": "power_line",
+        "latitude": 28.6225,
+        "longitude": 77.2138,
+        "severity": "medium",
+        "description": "Simulated downed overhead distribution lines blocking eastbound approach.",
+        "reporter_name": "Demo Utility Dispatch",
+        "status": "verified",
+        "road_segment_id": "SEG-09",
+        "verified_by": "Demo Coordinator",
+        "verification_notes": "Utility isolation requested; route excluded.",
+    },
+    {
+        "title": "Westgate Drainage Culvert Overflow (Demo)",
+        "hazard_type": "flooded_road",
+        "latitude": 28.6165,
+        "longitude": 77.1995,
+        "severity": "low",
+        "description": "Simulated shallow water pooling on roadway shoulder.",
+        "reporter_name": "Demo Sector Watch",
+        "status": "verified",
+        "road_segment_id": "SEG-12",
+        "verified_by": "Demo Coordinator",
+        "verification_notes": "Verified low-severity water hazard.",
+    },
+    {
+        "title": "South Market Low-Lying Road Inundation (Demo)",
+        "hazard_type": "flooded_road",
+        "latitude": 28.6115,
+        "longitude": 77.2248,
+        "severity": "medium",
+        "description": "Unverified citizen report of rising curb-deep stormwater along service road.",
+        "reporter_name": "anon-demo-402",
+        "status": "pending",
+        "road_segment_id": "SEG-18",
+        "verified_by": None,
+        "verification_notes": "",
+    },
+    {
+        "title": "North Substation Transformer Arcing (Demo)",
+        "hazard_type": "power_line",
+        "latitude": 28.6428,
+        "longitude": 77.2212,
+        "severity": "high",
+        "description": "Unverified report of downed feeder cable near junction; awaiting coordinator verification.",
+        "reporter_name": "Citizen Reporter (Demo)",
+        "status": "pending",
+        "road_segment_id": "SEG-11",
+        "verified_by": None,
+        "verification_notes": "",
+    },
+    {
+        "title": "Old Mill Creek Footbridge Advisory (Demo)",
+        "hazard_type": "blocked_bridge",
+        "latitude": 28.6182,
+        "longitude": 77.2315,
+        "severity": "low",
+        "description": "Debris cleared after inspection; crossing reopened in synthetic timeline.",
+        "reporter_name": "Demo Field Unit B",
+        "status": "cleared",
+        "road_segment_id": "SEG-19",
+        "verified_by": "Demo Coordinator",
+        "verification_notes": "Cleared after structural check.",
+    },
+    {
+        "title": "Central Plaza Duplicate Obstruction Report (Demo)",
+        "hazard_type": "blocked_bridge",
+        "latitude": 28.6305,
+        "longitude": 77.2160,
+        "severity": "medium",
+        "description": "Synthetic unconfirmed report found clear upon check; marked rejected.",
+        "reporter_name": "anon-demo-118",
+        "status": "rejected",
+        "road_segment_id": "SEG-10",
+        "verified_by": "Demo Coordinator",
+        "verification_notes": "No obstruction present at reported coordinates.",
+    },
+]
+
+DEMO_ROAD_NODES = [
+    {"id": "N_NW", "name": "North Ridge Hub (Demo)", "latitude": 28.6475, "longitude": 77.2115},
+    {"id": "N_NC", "name": "North Central Junction (Demo)", "latitude": 28.6435, "longitude": 77.2245},
+    {"id": "N_NE", "name": "Northeast Overlook (Demo)", "latitude": 28.6440, "longitude": 77.2410},
+    {"id": "N_MID_W", "name": "West Midtown Junction (Demo)", "latitude": 28.6320, "longitude": 77.2030},
+    {"id": "N_MID", "name": "Central Civic Hub (Demo)", "latitude": 28.6315, "longitude": 77.2195},
+    {"id": "N_MID_E", "name": "East Midtown Junction (Demo)", "latitude": 28.6335, "longitude": 77.2355},
+    {"id": "N_EAST", "name": "Eastside Polytechnic Hub (Demo)", "latitude": 28.6348, "longitude": 77.2465},
+    {"id": "N_WEST", "name": "Westgate Hub (Demo)", "latitude": 28.6238, "longitude": 77.1935},
+    {"id": "N_SW_MID", "name": "South-West Midtown Junction (Demo)", "latitude": 28.6205, "longitude": 77.2100},
+    {"id": "N_SC", "name": "South Central Junction (Demo)", "latitude": 28.6190, "longitude": 77.2260},
+    {"id": "N_SE_MID", "name": "East Canal Approach (Demo)", "latitude": 28.6215, "longitude": 77.2420},
+    {"id": "N_SOUTH", "name": "South Basin Hub (Demo)", "latitude": 28.6062, "longitude": 77.2098},
+    {"id": "N_HILL", "name": "Hillcrest Hub (Demo)", "latitude": 28.6132, "longitude": 77.2392},
+]
+
+DEMO_ROAD_SEGMENTS = [
+    ("SEG-01", "North Ridge Link (Demo)", "N_NW", "N_NC", 1.05, "clear"),
+    ("SEG-02", "Western Ridge Road (Demo)", "N_NW", "N_MID_W", 1.12, "clear"),
+    ("SEG-03", "Riverfront Arterial Underpass (Demo)", "N_NC", "N_MID_E", 1.05, "underpass"),
+    ("SEG-04", "Upper Bypass Boulevard (Demo)", "N_NC", "N_NE", 1.08, "elevated"),
+    ("SEG-05", "East Terrace Connector (Demo)", "N_NE", "N_EAST", 1.06, "clear"),
+    ("SEG-06", "East Canal Crossing Bridge (Demo)", "N_SE_MID", "N_EAST", 1.05, "bridge_deck"),
+    ("SEG-07", "Polytechnic Highland Road (Demo)", "N_MID_E", "N_EAST", 1.08, "elevated"),
+    ("SEG-08", "Civic West Avenue (Demo)", "N_MID_W", "N_MID", 1.05, "arterial"),
+    ("SEG-09", "Midtown Feeder Avenue (Demo)", "N_SW_MID", "N_MID", 1.05, "arterial"),
+    ("SEG-10", "Midtown Crossway (Demo)", "N_MID", "N_MID_E", 1.04, "arterial"),
+    ("SEG-11", "Central North Parkway (Demo)", "N_MID", "N_NC", 1.06, "arterial"),
+    ("SEG-12", "Westgate Culvert Road (Demo)", "N_WEST", "N_SOUTH", 1.10, "low_lying"),
+    ("SEG-13", "West Crossing Arterial (Demo)", "N_WEST", "N_MID_W", 1.08, "clear"),
+    ("SEG-14", "West Basin Connector (Demo)", "N_MID_W", "N_SW_MID", 1.06, "clear"),
+    ("SEG-15", "South Basin Highway (Demo)", "N_SW_MID", "N_SOUTH", 1.04, "arterial"),
+    ("SEG-16", "Cross-Basin Street (Demo)", "N_SW_MID", "N_SC", 1.05, "clear"),
+    ("SEG-17", "Central South Corridor (Demo)", "N_MID", "N_SC", 1.07, "elevated"),
+    ("SEG-18", "Southern Ring Road (Demo)", "N_SC", "N_SOUTH", 1.08, "low_lying"),
+    ("SEG-19", "Hillcrest Approach (Demo)", "N_SC", "N_HILL", 1.06, "bridge_deck"),
+    ("SEG-20", "Canal Approach Road (Demo)", "N_MID_E", "N_SE_MID", 1.06, "clear"),
+    ("SEG-21", "East Bank Road (Demo)", "N_SE_MID", "N_HILL", 1.07, "clear"),
+    ("SEG-22", "East-Central Link (Demo)", "N_MID_E", "N_SC", 1.06, "clear"),
+]
+
+
+def haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
+    """Calculate great-circle distance in kilometers between two lat/lng coordinates."""
+    earth_radius_km = 6371.0
+    d_lat = math.radians(lat2 - lat1)
+    d_lng = math.radians(lng2 - lng1)
+    a = (
+        math.sin(d_lat / 2) ** 2
+        + math.cos(math.radians(lat1))
+        * math.cos(math.radians(lat2))
+        * math.sin(d_lng / 2) ** 2
+    )
+    return 2.0 * earth_radius_km * math.asin(min(1.0, math.sqrt(a)))
+
+
+def _seed_demo_hazards(conn: sqlite3.Connection) -> None:
+    """Seed clearly labelled synthetic demonstration hazards once per database."""
+    already_seeded = conn.execute(
+        "SELECT value FROM app_metadata WHERE key = 'seeded_demo_hazards'"
+    ).fetchone()
+    if already_seeded is not None:
+        return
+
+    existing_count = conn.execute("SELECT COUNT(*) FROM hazards").fetchone()[0]
+    if existing_count == 0:
+        now = utc_now_iso()
+        for item in DEMO_SEED_HAZARDS:
+            verified_at = now if item["status"] in ("verified", "rejected", "cleared") else None
+            conn.execute(
+                """
+                INSERT INTO hazards (
+                    title, hazard_type, latitude, longitude, severity,
+                    description, reporter_name, status, road_segment_id, verified_by,
+                    verification_notes, verified_at, is_demo, created_at, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+                """,
+                (
+                    item["title"],
+                    item["hazard_type"],
+                    item["latitude"],
+                    item["longitude"],
+                    item["severity"],
+                    item["description"],
+                    item["reporter_name"],
+                    item["status"],
+                    item.get("road_segment_id"),
+                    item["verified_by"],
+                    item["verification_notes"],
+                    verified_at,
+                    now,
+                    now,
+                ),
+            )
+
+    conn.execute(
+        """
+        INSERT OR REPLACE INTO app_metadata (key, value)
+        VALUES ('seeded_demo_hazards', '1')
+        """
+    )
+
+
+def _ensure_hazards_columns(conn: sqlite3.Connection) -> None:
+    """Ensure Phase 4/5 columns and idempotency index exist on pre-existing hazards tables."""
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(hazards)").fetchall()}
+    if "road_segment_id" not in columns:
+        conn.execute("ALTER TABLE hazards ADD COLUMN road_segment_id TEXT")
+    if "client_request_id" not in columns:
+        conn.execute("ALTER TABLE hazards ADD COLUMN client_request_id TEXT")
+    conn.execute(
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_hazards_client_request_id
+        ON hazards(client_request_id)
+        WHERE client_request_id IS NOT NULL
+        """
+    )
+
+
+DEMO_SEED_CONTACTS = [
+    {
+        "agency_name": "Regional Flood Coordination Desk (Demo)",
+        "role": "Flood & Evacuation Routing",
+        "phone": "+1-555-0101",
+        "channel": "Demo VHF Ch. 16",
+        "availability": "24/7 (Synthetic Demo)",
+    },
+    {
+        "agency_name": "Municipal Shelter Operations Hub (Demo)",
+        "role": "Bed Allocation & Intake",
+        "phone": "+1-555-0102",
+        "channel": "Demo Dispatch Ext. 204",
+        "availability": "24/7 (Synthetic Demo)",
+    },
+    {
+        "agency_name": "Grid & Power Line Isolation Unit (Demo)",
+        "role": "Downed Line Clearance",
+        "phone": "+1-555-0103",
+        "channel": "Demo Utility Hotline",
+        "availability": "24/7 (Synthetic Demo)",
+    },
+    {
+        "agency_name": "Mobile Medical Triage Support (Demo)",
+        "role": "Emergency Medical Kits",
+        "phone": "+1-555-0104",
+        "channel": "Demo Med Relay",
+        "availability": "24/7 (Synthetic Demo)",
+    },
+]
+
+
+def _seed_demo_contacts(conn: sqlite3.Connection) -> None:
+    """Seed clearly labelled synthetic emergency contacts once per database."""
+    already_seeded = conn.execute(
+        "SELECT value FROM app_metadata WHERE key = 'seeded_demo_contacts'"
+    ).fetchone()
+    if already_seeded is not None:
+        return
+
+    if conn.execute("SELECT COUNT(*) FROM emergency_contacts").fetchone()[0] == 0:
+        for item in DEMO_SEED_CONTACTS:
+            conn.execute(
+                """
+                INSERT INTO emergency_contacts (
+                    agency_name, role, phone, channel, availability, is_demo
+                )
+                VALUES (?, ?, ?, ?, ?, 1)
+                """,
+                (
+                    item["agency_name"],
+                    item["role"],
+                    item["phone"],
+                    item["channel"],
+                    item["availability"],
+                ),
+            )
+
+    conn.execute(
+        """
+        INSERT OR REPLACE INTO app_metadata (key, value)
+        VALUES ('seeded_demo_contacts', '1')
+        """
+    )
+
+
+def _seed_demo_road_network(conn: sqlite3.Connection) -> None:
+    """Seed synthetic road nodes, weighted segments, and documented hazard links once."""
+    already_seeded = conn.execute(
+        "SELECT value FROM app_metadata WHERE key = 'seeded_demo_road_network'"
+    ).fetchone()
+    if already_seeded is not None:
+        return
+
+    node_lookup = {node["id"]: node for node in DEMO_ROAD_NODES}
+    if conn.execute("SELECT COUNT(*) FROM road_nodes").fetchone()[0] == 0:
+        for node in DEMO_ROAD_NODES:
+            conn.execute(
+                """
+                INSERT INTO road_nodes (id, name, latitude, longitude, is_demo)
+                VALUES (?, ?, ?, ?, 1)
+                """,
+                (node["id"], node["name"], node["latitude"], node["longitude"]),
+            )
+
+    if conn.execute("SELECT COUNT(*) FROM road_segments").fetchone()[0] == 0:
+        for seg_id, name, src_id, dst_id, factor, condition in DEMO_ROAD_SEGMENTS:
+            src = node_lookup[src_id]
+            dst = node_lookup[dst_id]
+            straight_km = haversine_km(
+                src["latitude"], src["longitude"], dst["latitude"], dst["longitude"]
+            )
+            distance_km = round(straight_km * factor, 4)
+            conn.execute(
+                """
+                INSERT INTO road_segments (
+                    id, name, source_node, target_node,
+                    distance_km, road_condition, base_blocked, is_demo
+                )
+                VALUES (?, ?, ?, ?, ?, ?, 0, 1)
+                """,
+                (seg_id, name, src_id, dst_id, distance_km, condition),
+            )
+
+    # Backfill explicit documented segment links on seeded demo hazards when upgrading DB.
+    for item in DEMO_SEED_HAZARDS:
+        seg_id = item.get("road_segment_id")
+        if seg_id:
+            conn.execute(
+                """
+                UPDATE hazards
+                SET road_segment_id = ?
+                WHERE title = ? AND is_demo = 1 AND road_segment_id IS NULL
+                """,
+                (seg_id, item["title"]),
+            )
+
+    conn.execute(
+        """
+        INSERT OR REPLACE INTO app_metadata (key, value)
+        VALUES ('seeded_demo_road_network', '1')
+        """
+    )
+
 
 def init_database(db_path: Path | None = None) -> Path:
-    """Ensure the SQLite database directory and file can be opened."""
+    """Initialize SQLite schema and seed synthetic demo shelters, hazards, and road network."""
     target = db_path or settings.resolved_database_path
     target.parent.mkdir(parents=True, exist_ok=True)
     with sqlite3.connect(target) as conn:
         conn.execute("PRAGMA journal_mode=WAL;")
         conn.execute("PRAGMA foreign_keys=ON;")
+        conn.executescript(SCHEMA_SQL)
+        _ensure_hazards_columns(conn)
+        _seed_demo_shelters(conn)
+        _seed_demo_hazards(conn)
+        _seed_demo_road_network(conn)
+        _seed_demo_contacts(conn)
+        conn.commit()
     return target
 
 

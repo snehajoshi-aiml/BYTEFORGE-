@@ -1,0 +1,81 @@
+"""REST API endpoints for shelter CRUD and resource management."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, HTTPException, Query, status
+
+from app.schemas.shelter import (
+    OperationalStatus,
+    ShelterCreate,
+    ShelterResponse,
+    ShelterUpdate,
+)
+from app.services.shelter_service import (
+    ShelterNotFoundError,
+    ShelterValidationError,
+    create_shelter,
+    delete_shelter,
+    get_shelter_by_id,
+    list_shelters,
+    update_shelter,
+)
+
+router = APIRouter(prefix="/shelters", tags=["shelters"])
+
+
+@router.get("", response_model=list[ShelterResponse])
+def get_shelters(
+    status_filter: OperationalStatus | None = Query(default=None, alias="status"),
+    search: str | None = Query(default=None),
+) -> list[ShelterResponse]:
+    """List shelters with optional operational status and text filters."""
+    return list_shelters(status_filter=status_filter, search=search)
+
+
+@router.get("/{shelter_id}", response_model=ShelterResponse)
+def get_shelter(shelter_id: int) -> ShelterResponse:
+    """Get full details and resource quantities for a single shelter."""
+    try:
+        return get_shelter_by_id(shelter_id)
+    except ShelterNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+
+
+@router.post("", response_model=ShelterResponse, status_code=status.HTTP_201_CREATED)
+def register_shelter(payload: ShelterCreate) -> ShelterResponse:
+    """Create a new shelter and its resource inventory."""
+    return create_shelter(payload)
+
+
+@router.put("/{shelter_id}", response_model=ShelterResponse)
+def modify_shelter(shelter_id: int, payload: ShelterUpdate) -> ShelterResponse:
+    """Update shelter details, bed occupancy, status, or resource quantities."""
+    try:
+        return update_shelter(shelter_id, payload)
+    except ShelterNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except ShelterValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
+
+
+@router.delete("/{shelter_id}")
+def remove_shelter(shelter_id: int) -> dict[str, object]:
+    """Delete a shelter and its resource inventory."""
+    try:
+        delete_shelter(shelter_id)
+    except ShelterNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+
+    return {"status": "deleted", "id": shelter_id}

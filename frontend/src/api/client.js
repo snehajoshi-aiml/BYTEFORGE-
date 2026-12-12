@@ -1,14 +1,42 @@
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
 
-/**
- * Fetch live API and SQLite connectivity status from the FastAPI backend.
- */
-export async function fetchHealthStatus(signal) {
-  const response = await fetch(`${API_BASE_URL}/api/health`, {
-    method: 'GET',
-    headers: { Accept: 'application/json' },
-    signal,
-  })
+function formatApiErrorDetail(detail, fallbackMessage) {
+  if (typeof detail === 'string' && detail.trim()) {
+    return detail
+  }
+  if (Array.isArray(detail) && detail.length > 0) {
+    return detail
+      .map((item) => {
+        if (typeof item === 'string') return item
+        const field = Array.isArray(item?.loc) ? item.loc[item.loc.length - 1] : null
+        return field ? `${field}: ${item.msg}` : item?.msg
+      })
+      .filter(Boolean)
+      .join('; ')
+  }
+  return fallbackMessage
+}
+
+async function requestJson(path, options = {}) {
+  const { headers, ...restOptions } = options
+  let response
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      ...restOptions,
+      headers: {
+        Accept: 'application/json',
+        ...(restOptions.body ? { 'Content-Type': 'application/json' } : {}),
+        ...headers,
+      },
+    })
+  } catch (err) {
+    const networkError = new Error(
+      err instanceof Error ? err.message : 'Network connection failed'
+    )
+    networkError.name = err?.name || 'NetworkError'
+    networkError.isNetworkError = err?.name !== 'AbortError'
+    throw networkError
+  }
 
   let body = null
   const contentType = response.headers.get('content-type') || ''
@@ -17,9 +45,145 @@ export async function fetchHealthStatus(signal) {
   }
 
   if (!response.ok) {
-    const detail = body?.detail || `HTTP ${response.status} ${response.statusText}`
-    throw new Error(detail)
+    const fallback = `HTTP ${response.status} ${response.statusText}`
+    const apiError = new Error(formatApiErrorDetail(body?.detail, fallback))
+    apiError.status = response.status
+    apiError.isNetworkError = response.status >= 502
+    throw apiError
   }
 
   return body
+}
+
+/**
+ * Fetch live API and SQLite connectivity status from the FastAPI backend.
+ */
+export function fetchHealthStatus(signal) {
+  return requestJson('/api/health', { method: 'GET', signal })
+}
+
+/**
+ * List shelters from the FastAPI backend with optional status/search query filters.
+ */
+export function fetchShelters({ status, search } = {}, signal) {
+  const params = new URLSearchParams()
+  if (status && status !== 'all') {
+    params.set('status', status)
+  }
+  if (search && search.trim()) {
+    params.set('search', search.trim())
+  }
+  const query = params.toString()
+  return requestJson(`/api/shelters${query ? `?${query}` : ''}`, {
+    method: 'GET',
+    signal,
+  })
+}
+
+export function fetchShelterById(id, signal) {
+  return requestJson(`/api/shelters/${id}`, { method: 'GET', signal })
+}
+
+export function createShelter(payload) {
+  return requestJson('/api/shelters', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export function updateShelter(id, payload) {
+  return requestJson(`/api/shelters/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  })
+}
+
+export function deleteShelter(id) {
+  return requestJson(`/api/shelters/${id}`, {
+    method: 'DELETE',
+  })
+}
+
+/**
+ * List hazard reports from the FastAPI backend with optional filters.
+ */
+export function fetchHazards({ status, severity, hazardType } = {}, signal) {
+  const params = new URLSearchParams()
+  if (status && status !== 'all') {
+    params.set('status', status)
+  }
+  if (severity && severity !== 'all') {
+    params.set('severity', severity)
+  }
+  if (hazardType && hazardType !== 'all') {
+    params.set('hazard_type', hazardType)
+  }
+  const query = params.toString()
+  return requestJson(`/api/hazards${query ? `?${query}` : ''}`, {
+    method: 'GET',
+    signal,
+  })
+}
+
+export function fetchHazardById(id, signal) {
+  return requestJson(`/api/hazards/${id}`, { method: 'GET', signal })
+}
+
+export function createHazard(payload) {
+  return requestJson('/api/hazards', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export function verifyHazard(id, payload = {}) {
+  return requestJson(`/api/hazards/${id}/verify`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export function rejectHazard(id, payload = {}) {
+  return requestJson(`/api/hazards/${id}/reject`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export function clearHazard(id, payload = {}) {
+  return requestJson(`/api/hazards/${id}/clear`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+/**
+ * Fetch the synthetic road network and live hazard-blocked segment states.
+ */
+export function fetchRoadNetwork(signal) {
+  return requestJson('/api/routes/network', { method: 'GET', signal })
+}
+
+/**
+ * Calculate a flood-safe route to the best eligible open shelter.
+ */
+export function calculateSafeRoute(payload) {
+  return requestJson('/api/routes/calculate', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+/**
+ * Retrieve a tracked route (reflecting backend automatic recalculation on hazard updates).
+ */
+export function fetchTrackedRoute(routeId, signal) {
+  return requestJson(`/api/routes/${routeId}`, { method: 'GET', signal })
+}
+
+/**
+ * Fetch emergency coordination contacts for online display and offline caching.
+ */
+export function fetchEmergencyContacts(signal) {
+  return requestJson('/api/contacts', { method: 'GET', signal })
 }
