@@ -1,4 +1,5 @@
 from pathlib import Path
+
 from fastapi.testclient import TestClient
 
 from app.core.config import settings
@@ -12,7 +13,23 @@ def _make_client(tmp_path: Path, monkeypatch) -> TestClient:
     return TestClient(create_app())
 
 
-def test_seeded_demo_shelters_and_filter_queries(tmp_path: Path, monkeypatch) -> None:
+def _admin_headers(client: TestClient) -> dict[str, str]:
+    """Authenticate as the demo shelter administrator."""
+    response = client.post(
+        "/api/auth/login",
+        json={
+            "email": "shelter@byteforge.demo",
+            "password": "Shelter@123",
+        },
+    )
+    assert response.status_code == 200
+    token = response.json()["access_token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_seeded_demo_shelters_and_filter_queries(
+    tmp_path: Path, monkeypatch
+) -> None:
     """Startup seeds synthetic demo shelters and supports status/search filtering."""
     with _make_client(tmp_path, monkeypatch) as client:
         all_resp = client.get("/api/shelters")
@@ -28,26 +45,37 @@ def test_seeded_demo_shelters_and_filter_queries(tmp_path: Path, monkeypatch) ->
         assert len(full_resp.json()) == 1
         assert len(closed_resp.json()) == 1
 
-        search_resp = client.get("/api/shelters", params={"search": "Polytechnic"})
+        search_resp = client.get(
+            "/api/shelters", params={"search": "Polytechnic"}
+        )
         assert search_resp.status_code == 200
         matched = search_resp.json()
         assert len(matched) == 1
         assert "Polytechnic" in matched[0]["name"]
 
 
-def test_create_get_update_delete_shelter_lifecycle(tmp_path: Path, monkeypatch) -> None:
+def test_create_get_update_delete_shelter_lifecycle(
+    tmp_path: Path, monkeypatch
+) -> None:
     """Full CRUD lifecycle persists shelter and resource quantities in SQLite."""
     with _make_client(tmp_path, monkeypatch) as client:
+        headers = _admin_headers(client)
+
         create_resp = client.post(
             "/api/shelters",
+            headers=headers,
             json={
                 "name": "Riverbend Relief Gym (Demo)",
-                "sector": "Sector G — Test Valley",
+                "sector": "Sector G - Test Valley",
                 "latitude": 28.63,
                 "longitude": 77.22,
                 "total_beds": 100,
                 "occupied_beds": 35,
-                "facilities": ["Medical First Aid", "Backup Generator", "medical first aid"],
+                "facilities": [
+                    "Medical First Aid",
+                    "Backup Generator",
+                    "medical first aid",
+                ],
                 "operational_status": "open",
                 "is_demo": True,
                 "resources": {
@@ -71,9 +99,10 @@ def test_create_get_update_delete_shelter_lifecycle(tmp_path: Path, monkeypatch)
         assert get_resp.status_code == 200
         assert get_resp.json()["name"] == "Riverbend Relief Gym (Demo)"
 
-        # Fill remaining beds -> auto transitions to full with 0 available beds
+        # Fill remaining beds -> auto transitions to full with 0 available beds.
         fill_resp = client.put(
             f"/api/shelters/{shelter_id}",
+            headers=headers,
             json={
                 "occupied_beds": 100,
                 "resources": {"food_units": 260},
@@ -86,9 +115,10 @@ def test_create_get_update_delete_shelter_lifecycle(tmp_path: Path, monkeypatch)
         assert filled["resources"]["food_units"] == 260
         assert filled["resources"]["water_liters"] == 900
 
-        # Free beds without forcing status -> transitions back to open
+        # Free beds without forcing status -> transitions back to open.
         reopen_resp = client.put(
             f"/api/shelters/{shelter_id}",
+            headers=headers,
             json={"occupied_beds": 70},
         )
         assert reopen_resp.status_code == 200
@@ -96,9 +126,10 @@ def test_create_get_update_delete_shelter_lifecycle(tmp_path: Path, monkeypatch)
         assert reopened["operational_status"] == "open"
         assert reopened["available_beds"] == 30
 
-        # Explicitly close shelter -> stays closed and reports 0 available beds
+        # Explicitly close shelter -> stays closed and reports 0 available beds.
         close_resp = client.put(
             f"/api/shelters/{shelter_id}",
+            headers=headers,
             json={"operational_status": "closed"},
         )
         assert close_resp.status_code == 200
@@ -106,24 +137,32 @@ def test_create_get_update_delete_shelter_lifecycle(tmp_path: Path, monkeypatch)
         assert closed["operational_status"] == "closed"
         assert closed["available_beds"] == 0
 
-        # Delete shelter -> cascades to shelter_resources
-        del_resp = client.delete(f"/api/shelters/{shelter_id}")
+        # Delete shelter -> cascades to shelter_resources.
+        del_resp = client.delete(
+            f"/api/shelters/{shelter_id}",
+            headers=headers,
+        )
         assert del_resp.status_code == 200
         assert del_resp.json() == {"status": "deleted", "id": shelter_id}
 
         assert client.get(f"/api/shelters/{shelter_id}").status_code == 404
         with get_connection() as conn:
             res_row = conn.execute(
-                "SELECT * FROM shelter_resources WHERE shelter_id = ?", (shelter_id,)
+                "SELECT * FROM shelter_resources WHERE shelter_id = ?",
+                (shelter_id,),
             ).fetchone()
             assert res_row is None
 
 
-def test_create_shelter_at_full_occupancy_sets_full_status(tmp_path: Path, monkeypatch) -> None:
+def test_create_shelter_at_full_occupancy_sets_full_status(
+    tmp_path: Path, monkeypatch
+) -> None:
     """Creating a shelter with occupied_beds == total_beds resolves status to full."""
     with _make_client(tmp_path, monkeypatch) as client:
+        headers = _admin_headers(client)
         resp = client.post(
             "/api/shelters",
+            headers=headers,
             json={
                 "name": "Full Capacity Annex (Demo)",
                 "latitude": 28.62,
@@ -144,9 +183,12 @@ def test_validation_rejects_invalid_occupancy_and_negative_values(
 ) -> None:
     """Invalid bed occupancy, negative quantities, and missing shelters return errors."""
     with _make_client(tmp_path, monkeypatch) as client:
-        # occupied_beds > total_beds on POST
+        headers = _admin_headers(client)
+
+        # occupied_beds > total_beds on POST.
         bad_post = client.post(
             "/api/shelters",
+            headers=headers,
             json={
                 "name": "Invalid Occupancy Shelter",
                 "latitude": 28.6,
@@ -157,9 +199,10 @@ def test_validation_rejects_invalid_occupancy_and_negative_values(
         )
         assert bad_post.status_code == 422
 
-        # Negative resource quantity on POST
+        # Negative resource quantity on POST.
         bad_resource = client.post(
             "/api/shelters",
+            headers=headers,
             json={
                 "name": "Negative Supply Shelter",
                 "latitude": 28.6,
@@ -171,9 +214,10 @@ def test_validation_rejects_invalid_occupancy_and_negative_values(
         )
         assert bad_resource.status_code == 422
 
-        # Blank whitespace name
+        # Blank whitespace name.
         bad_name = client.post(
             "/api/shelters",
+            headers=headers,
             json={
                 "name": "   ",
                 "latitude": 28.6,
@@ -184,25 +228,54 @@ def test_validation_rejects_invalid_occupancy_and_negative_values(
         )
         assert bad_name.status_code == 422
 
-        # Partial PUT exceeding existing total_beds (seeded id=1 has total_beds=180)
-        bad_put_occ = client.put("/api/shelters/1", json={"occupied_beds": 200})
+        # Partial PUT exceeding existing total_beds (seeded id=1 has total_beds=180).
+        bad_put_occ = client.put(
+            "/api/shelters/1",
+            headers=headers,
+            json={"occupied_beds": 200},
+        )
         assert bad_put_occ.status_code == 422
 
-        # Partial PUT lowering total_beds below existing occupied_beds (seeded id=1 has occupied=38)
-        bad_put_total = client.put("/api/shelters/1", json={"total_beds": 20})
+        # Partial PUT lowering total_beds below existing occupied_beds.
+        bad_put_total = client.put(
+            "/api/shelters/1",
+            headers=headers,
+            json={"total_beds": 20},
+        )
         assert bad_put_total.status_code == 422
 
-        # Nonexistent IDs
+        # Nonexistent IDs.
         assert client.get("/api/shelters/99999").status_code == 404
-        assert client.put("/api/shelters/99999", json={"occupied_beds": 1}).status_code == 404
-        assert client.delete("/api/shelters/99999").status_code == 404
+        assert (
+            client.put(
+                "/api/shelters/99999",
+                headers=headers,
+                json={"occupied_beds": 1},
+            ).status_code
+            == 404
+        )
+        assert (
+            client.delete(
+                "/api/shelters/99999",
+                headers=headers,
+            ).status_code
+            == 404
+        )
 
 
-def test_deleted_shelters_are_not_reseeded_on_restart(tmp_path: Path, monkeypatch) -> None:
+def test_deleted_shelters_are_not_reseeded_on_restart(
+    tmp_path: Path, monkeypatch
+) -> None:
     """Deleting all shelters prevents automatic demo re-seeding on subsequent startup."""
     with _make_client(tmp_path, monkeypatch) as client:
+        headers = _admin_headers(client)
         for shelter in client.get("/api/shelters").json():
-            assert client.delete(f"/api/shelters/{shelter['id']}").status_code == 200
+            response = client.delete(
+                f"/api/shelters/{shelter['id']}",
+                headers=headers,
+            )
+            assert response.status_code == 200
+
         assert client.get("/api/shelters").json() == []
 
     with _make_client(tmp_path, monkeypatch) as client_restarted:

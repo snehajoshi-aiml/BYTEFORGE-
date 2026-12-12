@@ -314,7 +314,7 @@ def get_optional_user(request: Request) -> UserProfile | None:
         ) from exc
 
 
-def require_roles(*allowed_roles: UserRole, allow_anonymous: bool = True):
+def require_roles(*allowed_roles: UserRole, allow_anonymous: bool = False):
     """Enforce backend RBAC when authenticated (and optionally require auth)."""
 
     def dependency(user: UserProfile | None = Depends(get_optional_user)) -> UserProfile | None:
