@@ -1,10 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  acknowledgeAlert,
   calculateSafeRoute,
   clearHazard,
+  compareRoutingAlgorithms,
+  createAlert,
   createHazard,
   createShelter,
   deleteShelter,
+  fetchAlerts,
+  fetchDashboardStats,
   fetchEmergencyContacts,
   fetchHazards,
   fetchHealthStatus,
@@ -12,6 +17,7 @@ import {
   fetchShelters,
   fetchTrackedRoute,
   rejectHazard,
+  resolveAlert,
   updateShelter,
   verifyHazard,
 } from './api/client'
@@ -21,6 +27,7 @@ import DisasterMap from './components/DisasterMap'
 import HazardManagementPanel from './components/HazardManagementPanel'
 import HazardReportModal from './components/HazardReportModal'
 import OfflineSyncPanel from './components/OfflineSyncPanel'
+import OperationsDashboardPanel from './components/OperationsDashboardPanel'
 import ShelterManagementPanel from './components/ShelterManagementPanel'
 import { DEMO_MAP_CENTER } from './data/demoOperationsData'
 import {
@@ -41,8 +48,11 @@ import './App.css'
 const INITIAL_VISIBLE_LAYERS = {
   shelters: true,
   flooded_road: true,
+  waterlogged_street: true,
   blocked_bridge: true,
   power_line: true,
+  damaged_road: true,
+  other_obstruction: true,
   road_network: true,
 }
 
@@ -58,8 +68,8 @@ const INITIAL_HAZARD_DRAFT = {
 }
 
 const INITIAL_ROUTE_FORM = {
-  startLatitude: '28.6320',
-  startLongitude: '77.2030',
+  startLatitude: '15.3652',
+  startLongitude: '75.1080',
   requiredBeds: '1',
   travelMode: 'vehicle',
   algorithm: 'astar',
@@ -130,8 +140,16 @@ function App() {
   const [isPickingRouteStart, setIsPickingRouteStart] = useState(false)
   const [isCalculatingRoute, setIsCalculatingRoute] = useState(false)
   const [activeRoute, setActiveRoute] = useState(null)
+  const [routeComparison, setRouteComparison] = useState(null)
+  const [routeVisible, setRouteVisible] = useState(true)
   const [routeError, setRouteError] = useState('')
   const [routeNotice, setRouteNotice] = useState('')
+
+  // Operations dashboard & alerts state
+  const [dashboardStats, setDashboardStats] = useState(null)
+  const [alerts, setAlerts] = useState([])
+  const [opsLoading, setOpsLoading] = useState(false)
+  const [opsError, setOpsError] = useState('')
 
   // Citizen hazard reporting & map picker state
   const [reportModalOpen, setReportModalOpen] = useState(false)
@@ -270,6 +288,26 @@ function App() {
     },
     [updateCacheTimestampsFromDb]
   )
+
+  const refreshOperationsOverview = useCallback(async () => {
+    if (!isOnlineRef.current) return
+    setOpsLoading(true)
+    setOpsError('')
+    try {
+      const [statsData, alertsData] = await Promise.all([
+        fetchDashboardStats(),
+        fetchAlerts({}),
+      ])
+      setDashboardStats(statsData)
+      setAlerts(alertsData)
+    } catch (err) {
+      setOpsError(
+        err instanceof Error ? err.message : 'Unable to load operations overview.'
+      )
+    } finally {
+      setOpsLoading(false)
+    }
+  }, [])
 
   const refreshAllServerDatasets = useCallback(async () => {
     await Promise.all([
@@ -680,6 +718,7 @@ function App() {
         const payload = buildRoutePayload(routeForm)
         const result = await calculateSafeRoute(payload)
         setActiveRoute(result)
+        setRouteVisible(true)
         setIsPickingRouteStart(false)
         return result
       } catch (err) {
@@ -701,6 +740,31 @@ function App() {
     },
     [buildRoutePayload, routeForm]
   )
+
+  const handleCompareAlgorithms = useCallback(async () => {
+    if (!isOnlineRef.current) {
+      setRouteError('Offline Mode: Algorithm comparison requires FastAPI backend.')
+      return
+    }
+    setRouteError('')
+    setIsCalculatingRoute(true)
+    try {
+      const payload = buildRoutePayload(routeForm)
+      const comparison = await compareRoutingAlgorithms(payload)
+      setRouteComparison(comparison)
+      setActiveRoute(
+        routeForm.algorithm === 'dijkstra' ? comparison.dijkstra : comparison.astar
+      )
+      setRouteVisible(true)
+      setRouteNotice('Compared Dijkstra and A* on the Hubballi synthetic road network.')
+    } catch (err) {
+      setRouteError(
+        err instanceof Error ? err.message : 'Unable to compare routing algorithms.'
+      )
+    } finally {
+      setIsCalculatingRoute(false)
+    }
+  }, [buildRoutePayload, routeForm])
 
   const syncActiveRouteAfterHazardChange = useCallback(
     async (updatedHazard) => {
@@ -1065,6 +1129,18 @@ function App() {
           >
             Offline &amp; Sync {pendingQueueCount > 0 ? `(${pendingQueueCount})` : ''}
           </button>
+          <button
+            type="button"
+            className={`nav-view-btn ${activeView === 'ops' ? 'nav-view-btn--active' : ''}`}
+            onClick={() => {
+              setIsPickingLocation(false)
+              setIsPickingRouteStart(false)
+              setActiveView('ops')
+              refreshOperationsOverview()
+            }}
+          >
+            Ops &amp; Alerts
+          </button>
         </nav>
 
         <BackendStatusBadge
@@ -1107,13 +1183,18 @@ function App() {
             onCancelPickRouteStart={() => setIsPickingRouteStart(false)}
             onCalculateRoute={() => runRouteCalculation('')}
             onRecalculateRoute={() => runRouteCalculation('Route recalculated on demand.')}
+            onCompareAlgorithms={handleCompareAlgorithms}
             onClearRoute={() => {
               setActiveRoute(null)
+              setRouteComparison(null)
               setRouteError('')
               setRouteNotice('')
             }}
             isCalculatingRoute={isCalculatingRoute}
             activeRoute={activeRoute}
+            routeComparison={routeComparison}
+            routeVisible={routeVisible}
+            onToggleRouteVisible={() => setRouteVisible((prev) => !prev)}
             routeError={routeError}
             routeNotice={routeNotice}
           />
@@ -1122,6 +1203,7 @@ function App() {
             hazards={allHazards}
             roadSegments={roadNetwork.segments}
             activeRoute={activeRoute}
+            routeVisible={routeVisible}
             routeStartPreview={routeStartPreview}
             visibleLayers={visibleLayers}
             selectedItem={selectedItem}
@@ -1217,6 +1299,31 @@ function App() {
             }}
             onOpenReportModal={handleOpenReportModal}
             onRefreshAll={checkHealthAndRecover}
+          />
+        </main>
+      )}
+
+      {activeView === 'ops' && (
+        <main className="manager-workspace">
+          <OperationsDashboardPanel
+            stats={dashboardStats}
+            alerts={alerts}
+            isOnline={isOnline}
+            loading={opsLoading}
+            error={opsError}
+            onRefresh={refreshOperationsOverview}
+            onCreateAlert={async (payload) => {
+              await createAlert(payload)
+              await refreshOperationsOverview()
+            }}
+            onAcknowledgeAlert={async (id) => {
+              await acknowledgeAlert(id)
+              await refreshOperationsOverview()
+            }}
+            onResolveAlert={async (id) => {
+              await resolveAlert(id)
+              await refreshOperationsOverview()
+            }}
           />
         </main>
       )}

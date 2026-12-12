@@ -187,3 +187,38 @@ export function fetchTrackedRoute(routeId, signal) {
 export function fetchEmergencyContacts(signal) {
   return requestJson('/api/contacts', { method: 'GET', signal })
 }
+
+export function compareRoutingAlgorithms(payload) {
+  return requestJson('/api/routes/compare', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export function fetchDashboardStats(signal) {
+  return requestJson('/api/dashboard/stats', { method: 'GET', signal })
+}
+
+export function fetchAlerts({ status, severity, category } = {}, signal) {
+  const params = new URLSearchParams()
+  if (status && status !== 'all') params.set('status', status)
+  if (severity && severity !== 'all') params.set('severity', severity)
+  if (category && category !== 'all') params.set('category', category)
+  const query = params.toString()
+  return requestJson(`/api/alerts${query ? `?${query}` : ''}`, { method: 'GET', signal })
+}
+
+export function createAlert(payload) {
+  return requestJson('/api/alerts', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export function acknowledgeAlert(id) {
+  return requestJson(`/api/alerts/${id}/acknowledge`, { method: 'POST' })
+}
+
+export function resolveAlert(id) {
+  return requestJson(`/api/alerts/${id}/resolve`, { method: 'POST' })
+}

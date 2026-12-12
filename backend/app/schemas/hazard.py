@@ -7,25 +7,41 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
-HazardType = Literal["flooded_road", "blocked_bridge", "power_line"]
+HazardType = Literal[
+    "flooded_road",
+    "waterlogged_street",
+    "blocked_bridge",
+    "power_line",
+    "damaged_road",
+    "other_obstruction",
+]
 HazardSeverity = Literal["low", "medium", "high", "critical"]
 HazardStatus = Literal["pending", "verified", "rejected", "cleared"]
 
 _HAZARD_TYPE_ALIASES = {
     "flooded_road": "flooded_road",
     "flooded road": "flooded_road",
+    "waterlogged_street": "waterlogged_street",
+    "waterlogged street": "waterlogged_street",
     "blocked_bridge": "blocked_bridge",
     "blocked bridge": "blocked_bridge",
     "power_line": "power_line",
     "power line": "power_line",
     "downed_power_line": "power_line",
     "downed power line": "power_line",
+    "damaged_road": "damaged_road",
+    "damaged road": "damaged_road",
+    "other_obstruction": "other_obstruction",
+    "other obstruction": "other_obstruction",
 }
 
 _HAZARD_TYPE_TITLES = {
     "flooded_road": "Flooded Road Report",
+    "waterlogged_street": "Waterlogged Street Report",
     "blocked_bridge": "Blocked Bridge Report",
     "power_line": "Downed Power Line Report",
+    "damaged_road": "Damaged Road Report",
+    "other_obstruction": "Emergency Obstruction Report",
 }
 
 

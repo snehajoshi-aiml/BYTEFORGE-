@@ -49,10 +49,16 @@ function DashboardSidebar({
   onClearRoute,
   isCalculatingRoute,
   activeRoute,
+  routeComparison,
+  routeVisible,
+  onToggleRouteVisible,
+  onCompareAlgorithms,
   routeError,
   routeNotice,
 }) {
   const [activeTab, setActiveTab] = useState('shelters')
+  const [directorySearch, setDirectorySearch] = useState('')
+  const [mapSeverityFilter, setMapSeverityFilter] = useState('all')
 
   const totalShelters = shelters.length
   const totalAvailableBeds = shelters.reduce((sum, s) => sum + s.available_beds, 0)
@@ -67,9 +73,29 @@ function DashboardSidebar({
   const layerOptions = [
     { key: 'shelters', label: 'Shelters', icon: 'shelter', color: '#059669' },
     { key: 'flooded_road', label: 'Flooded Roads', icon: 'flooded_road', color: '#dc2626' },
-    { key: 'blocked_bridge', label: 'Blocked Bridges', icon: 'blocked_bridge', color: '#d97706' },
-    { key: 'power_line', label: 'Downed Power Lines', icon: 'power_line', color: '#b45309' },
+    { key: 'waterlogged_street', label: 'Waterlogged', icon: 'waterlogged_street', color: '#d97706' },
+    { key: 'blocked_bridge', label: 'Blocked Bridges', icon: 'blocked_bridge', color: '#b91c1c' },
+    { key: 'power_line', label: 'Power Lines', icon: 'power_line', color: '#b45309' },
+    { key: 'damaged_road', label: 'Damaged Roads', icon: 'damaged_road', color: '#991b1b' },
+    { key: 'other_obstruction', label: 'Obstructions', icon: 'other_obstruction', color: '#ca8a04' },
   ]
+
+  const searchNeedle = directorySearch.trim().toLowerCase()
+  const visibleDirectoryShelters = shelters.filter((s) => {
+    if (!searchNeedle) return true
+    return (
+      s.name.toLowerCase().includes(searchNeedle) ||
+      (s.sector || '').toLowerCase().includes(searchNeedle)
+    )
+  })
+  const visibleDirectoryHazards = hazards.filter((h) => {
+    if (mapSeverityFilter !== 'all' && h.severity !== mapSeverityFilter) return false
+    if (!searchNeedle) return true
+    return (
+      h.title.toLowerCase().includes(searchNeedle) ||
+      h.description.toLowerCase().includes(searchNeedle)
+    )
+  })
 
   return (
     <aside className="dashboard-sidebar" aria-label="Operations summary and controls">
@@ -157,9 +183,13 @@ function DashboardSidebar({
         onCancelPickRouteStart={onCancelPickRouteStart}
         onCalculateRoute={onCalculateRoute}
         onRecalculateRoute={onRecalculateRoute}
+        onCompareAlgorithms={onCompareAlgorithms}
         onClearRoute={onClearRoute}
         isCalculating={isCalculatingRoute}
         activeRoute={activeRoute}
+        routeComparison={routeComparison}
+        routeVisible={routeVisible}
+        onToggleRouteVisible={onToggleRouteVisible}
         routeError={routeError}
         routeNotice={routeNotice}
         onSelectShelter={onSelectItem}
@@ -217,7 +247,7 @@ function DashboardSidebar({
             className={`tab-btn ${activeTab === 'shelters' ? 'tab-btn--active' : ''}`}
             onClick={() => setActiveTab('shelters')}
           >
-            Shelters ({shelters.length})
+            Shelters ({visibleDirectoryShelters.length})
           </button>
           <button
             type="button"
@@ -226,13 +256,38 @@ function DashboardSidebar({
             className={`tab-btn ${activeTab === 'hazards' ? 'tab-btn--active' : ''}`}
             onClick={() => setActiveTab('hazards')}
           >
-            Hazards ({hazards.length})
+            Hazards ({visibleDirectoryHazards.length})
           </button>
+        </div>
+
+        <div className="directory-filter-row">
+          <input
+            type="search"
+            className="verification-notes-input"
+            value={directorySearch}
+            onChange={(e) => setDirectorySearch(e.target.value)}
+            placeholder="Search shelter, sector, or hazard..."
+            aria-label="Search shelters or hazards"
+          />
+          {activeTab === 'hazards' && (
+            <select
+              className="toolbar-select"
+              value={mapSeverityFilter}
+              onChange={(e) => setMapSeverityFilter(e.target.value)}
+              aria-label="Filter hazards by severity"
+            >
+              <option value="all">All Severities</option>
+              <option value="critical">Critical</option>
+              <option value="high">High</option>
+              <option value="medium">Medium</option>
+              <option value="low">Low</option>
+            </select>
+          )}
         </div>
 
         <ul className="directory-list">
           {activeTab === 'shelters'
-            ? shelters.map((shelter) => {
+            ? visibleDirectoryShelters.map((shelter) => {
                 const visualKey = getShelterVisualKey(shelter)
                 const style = SHELTER_STYLES[visualKey] || SHELTER_STYLES.open
                 const isSelected =
@@ -265,7 +320,7 @@ function DashboardSidebar({
                   </li>
                 )
               })
-            : hazards.map((hazard) => {
+            : visibleDirectoryHazards.map((hazard) => {
                 const severity =
                   HAZARD_SEVERITY_STYLES[hazard.severity] || HAZARD_SEVERITY_STYLES.medium
                 const typeMeta = HAZARD_TYPE_META[hazard.hazard_type] || {

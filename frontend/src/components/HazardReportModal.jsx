@@ -11,6 +11,31 @@ function HazardReportModal({
   onSubmit,
 }) {
   const [formError, setFormError] = useState('')
+  const [locating, setLocating] = useState(false)
+
+  const handleUseCurrentLocation = () => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setFormError('Browser geolocation is not supported in this environment.')
+      return
+    }
+    setFormError('')
+    setLocating(true)
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        onChangeDraftForm((prev) => ({
+          ...prev,
+          latitude: pos.coords.latitude.toFixed(4),
+          longitude: pos.coords.longitude.toFixed(4),
+        }))
+        setLocating(false)
+      },
+      (err) => {
+        setLocating(false)
+        setFormError(`Unable to read current location: ${err.message}`)
+      },
+      { enableHighAccuracy: true, timeout: 8000 }
+    )
+  }
 
   const handleFieldChange = (field) => (event) => {
     onChangeDraftForm((prev) => ({
@@ -124,8 +149,11 @@ function HazardReportModal({
                 onChange={handleFieldChange('hazard_type')}
               >
                 <option value="flooded_road">Flooded Road</option>
+                <option value="waterlogged_street">Waterlogged Street</option>
                 <option value="blocked_bridge">Blocked Bridge</option>
                 <option value="power_line">Downed Power Line</option>
+                <option value="damaged_road">Damaged Road</option>
+                <option value="other_obstruction">Emergency Obstruction</option>
               </select>
             </label>
 
@@ -166,15 +194,25 @@ function HazardReportModal({
 
             <div className="form-field form-field--wide map-pick-row">
               <span className="field-hint">
-                Enter coordinates above or select a point directly on the OpenStreetMap canvas.
+                Enter coordinates, pick on map, or use browser geolocation.
               </span>
-              <button
-                type="button"
-                className="btn-secondary btn-sm"
-                onClick={onStartPickOnMap}
-              >
-                Pick Location on Map
-              </button>
+              <div className="card-actions">
+                <button
+                  type="button"
+                  className="btn-secondary btn-sm"
+                  onClick={handleUseCurrentLocation}
+                  disabled={locating}
+                >
+                  {locating ? 'Locating...' : 'Use Current Location'}
+                </button>
+                <button
+                  type="button"
+                  className="btn-secondary btn-sm"
+                  onClick={onStartPickOnMap}
+                >
+                  Pick Location on Map
+                </button>
+              </div>
             </div>
 
             <label className="form-field form-field--wide">

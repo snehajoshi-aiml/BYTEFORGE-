@@ -83,6 +83,47 @@ function MarkerGlyph({ kind, size = 16 }) {
           />
         </svg>
       )
+    case 'waterlogged_street':
+      return (
+        <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden="true">
+          <path
+            d="M3 16c1.5-1.2 3-1.2 4.5 0s3 1.2 4.5 0 3-1.2 4.5 0 3 1.2 4.5 0"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            fill="none"
+          />
+          <path d="M6 11h12M8 7h8" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+        </svg>
+      )
+    case 'damaged_road':
+      return (
+        <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden="true">
+          <path d="M5 20L9 4M19 20L15 4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+          <path
+            d="M12 6l-2 4 3 3-2 5"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            fill="none"
+          />
+        </svg>
+      )
+    case 'other_obstruction':
+      return (
+        <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden="true">
+          <path
+            d="M12 3L2 20h20L12 3z"
+            fill="currentColor"
+            fillOpacity="0.2"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinejoin="round"
+          />
+          <path d="M12 9v5M12 17h.01" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
+        </svg>
+      )
     default:
       return null
   }

@@ -202,8 +202,11 @@ function HazardManagementPanel({
         >
           <option value="all">All Hazard Types</option>
           <option value="flooded_road">Flooded Road</option>
+          <option value="waterlogged_street">Waterlogged Street</option>
           <option value="blocked_bridge">Blocked Bridge</option>
           <option value="power_line">Downed Power Line</option>
+          <option value="damaged_road">Damaged Road</option>
+          <option value="other_obstruction">Emergency Obstruction</option>
         </select>
 
         <button

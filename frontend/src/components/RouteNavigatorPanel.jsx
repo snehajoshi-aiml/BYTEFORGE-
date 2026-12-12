@@ -1,3 +1,5 @@
+import { useState } from 'react'
+
 function RouteNavigatorPanel({
   routeForm,
   onChangeRouteForm,
@@ -6,13 +8,20 @@ function RouteNavigatorPanel({
   onCancelPickRouteStart,
   onCalculateRoute,
   onRecalculateRoute,
+  onCompareAlgorithms,
   onClearRoute,
   isCalculating,
   activeRoute,
+  routeComparison,
+  routeVisible = true,
+  onToggleRouteVisible,
   routeError,
   routeNotice,
   onSelectShelter,
 }) {
+  const [geoError, setGeoError] = useState('')
+  const [locating, setLocating] = useState(false)
+
   const handleFieldChange = (field) => (event) => {
     onChangeRouteForm((prev) => ({
       ...prev,
@@ -20,15 +29,39 @@ function RouteNavigatorPanel({
     }))
   }
 
+  const handleUseCurrentLocation = () => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setGeoError('Browser geolocation is not supported here.')
+      return
+    }
+    setGeoError('')
+    setLocating(true)
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        onChangeRouteForm((prev) => ({
+          ...prev,
+          startLatitude: pos.coords.latitude.toFixed(4),
+          startLongitude: pos.coords.longitude.toFixed(4),
+        }))
+        setLocating(false)
+      },
+      (err) => {
+        setLocating(false)
+        setGeoError(`Geolocation unavailable: ${err.message}`)
+      },
+      { enableHighAccuracy: true, timeout: 8000 }
+    )
+  }
+
   return (
     <section className="panel-section route-panel" aria-label="Flood-safe route navigator">
       <div className="section-heading-row">
         <h2>Route Navigator</h2>
-        <span className="section-caption">Dijkstra &amp; A* (Demo)</span>
+        <span className="section-caption">Dijkstra &amp; A* (Hubballi Demo)</span>
       </div>
 
       <p className="route-disclaimer">
-        Uses synthetic demo road network &amp; verified hazards only (not real-world GPS traffic).
+        Uses synthetic Hubballi road network &amp; verified hazards only (not real-world GPS traffic).
       </p>
 
       <div className="route-form-grid">
@@ -62,13 +95,24 @@ function RouteNavigatorPanel({
               Click Map to Set Start (Cancel)
             </button>
           ) : (
-            <button
-              type="button"
-              className="btn-secondary btn-sm"
-              onClick={onStartPickRouteStart}
-            >
-              Select Start on Map
-            </button>
+            <div className="card-actions" style={{ width: '100%' }}>
+              <button
+                type="button"
+                className="btn-secondary btn-sm"
+                onClick={onStartPickRouteStart}
+                style={{ flex: 1 }}
+              >
+                Select Start on Map
+              </button>
+              <button
+                type="button"
+                className="btn-secondary btn-sm"
+                onClick={handleUseCurrentLocation}
+                disabled={locating}
+              >
+                {locating ? 'Locating...' : 'My Location'}
+              </button>
+            </div>
           )}
         </div>
 
@@ -88,7 +132,7 @@ function RouteNavigatorPanel({
           <span>Travel Mode</span>
           <select value={routeForm.travelMode} onChange={handleFieldChange('travelMode')}>
             <option value="vehicle">Vehicle</option>
-            <option value="walking">Walking</option>
+            <option value="walking">Pedestrian</option>
           </select>
         </label>
 
@@ -111,6 +155,15 @@ function RouteNavigatorPanel({
           {isCalculating ? 'Calculating...' : 'Calculate Safe Route'}
         </button>
 
+        <button
+          type="button"
+          className="btn-secondary btn-sm"
+          onClick={onCompareAlgorithms}
+          disabled={isCalculating}
+        >
+          Compare Dijkstra vs A*
+        </button>
+
         {activeRoute && (
           <>
             <button
@@ -119,7 +172,14 @@ function RouteNavigatorPanel({
               onClick={onRecalculateRoute}
               disabled={isCalculating}
             >
-              Recalculate Route
+              Recalculate
+            </button>
+            <button
+              type="button"
+              className="btn-secondary btn-sm"
+              onClick={onToggleRouteVisible}
+            >
+              {routeVisible ? 'Hide Route' : 'Show Route'}
             </button>
             <button
               type="button"
@@ -133,6 +193,12 @@ function RouteNavigatorPanel({
         )}
       </div>
 
+      {geoError && (
+        <div className="form-error-banner" role="alert">
+          {geoError}
+        </div>
+      )}
+
       {routeNotice && (
         <div className="route-notice-banner" role="status">
           {routeNotice}
@@ -142,6 +208,31 @@ function RouteNavigatorPanel({
       {routeError && (
         <div className="form-error-banner" role="alert">
           {routeError}
+        </div>
+      )}
+
+      {routeComparison && (
+        <div className="route-result-card" aria-label="Algorithm comparison">
+          <div className="route-result-header">
+            <span className="route-algo-pill">Dijkstra vs A* Comparison</span>
+            <span className="route-recalc-pill">
+              {routeComparison.costs_match ? 'Optimal Costs Match' : 'Cost Delta'}
+            </span>
+          </div>
+          <div className="route-metrics-grid">
+            <div>
+              <span>Dijkstra Nodes</span>
+              <strong>{routeComparison.dijkstra_visited_nodes}</strong>
+            </div>
+            <div>
+              <span>A* Nodes</span>
+              <strong>{routeComparison.astar_visited_nodes}</strong>
+            </div>
+            <div>
+              <span>Avoided Blocks</span>
+              <strong>{routeComparison.astar.blocked_segment_ids.length}</strong>
+            </div>
+          </div>
         </div>
       )}
 

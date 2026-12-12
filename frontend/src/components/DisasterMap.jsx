@@ -78,6 +78,7 @@ function DisasterMap({
   hazards,
   roadSegments = [],
   activeRoute = null,
+  routeVisible = true,
   routeStartPreview = null,
   visibleLayers,
   selectedItem,
@@ -245,7 +246,7 @@ function DisasterMap({
           </Polyline>
         ))}
 
-        {activeRoute?.route_coordinates?.length >= 2 && (
+        {routeVisible && activeRoute?.route_coordinates?.length >= 2 && (
           <>
             <Polyline
               key={`route-halo-${activeRoute.route_id}`}

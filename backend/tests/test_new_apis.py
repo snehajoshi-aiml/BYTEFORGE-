@@ -99,8 +99,8 @@ def test_dijkstra_astar_and_compare_route_endpoints(
     """Dedicated /dijkstra, /astar, and /compare endpoints agree on optimal routes."""
     with _make_client(tmp_path, monkeypatch) as client:
         payload = {
-            "start_latitude": 28.6320,
-            "start_longitude": 77.2030,
+            "start_latitude": 15.3652,
+            "start_longitude": 75.1080,
             "required_beds": 10,
             "travel_mode": "vehicle",
         }

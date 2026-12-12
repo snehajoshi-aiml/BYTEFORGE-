@@ -31,8 +31,8 @@ if str(_ALGORITHMS_DIR) not in sys.path:
 
 from routing import Node, RoadGraph, astar_shortest_path, dijkstra_shortest_path  # noqa: E402
 
-_REF_LAT = 28.628
-_REF_LNG = 77.224
+_REF_LAT = 15.3647
+_REF_LNG = 75.1240
 _MAX_COVERAGE_RADIUS_KM = 25.0
 
 _MODE_SPEED_KMH: dict[TravelMode, float] = {

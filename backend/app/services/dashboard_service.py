@@ -32,7 +32,14 @@ def get_dashboard_statistics() -> DashboardStatsResponse:
     occupancy_rate = round((occupied_beds / total_beds) * 100.0, 2) if total_beds > 0 else 0.0
 
     by_severity = {"low": 0, "medium": 0, "high": 0, "critical": 0}
-    by_type = {"flooded_road": 0, "blocked_bridge": 0, "power_line": 0}
+    by_type = {
+        "flooded_road": 0,
+        "waterlogged_street": 0,
+        "blocked_bridge": 0,
+        "power_line": 0,
+        "damaged_road": 0,
+        "other_obstruction": 0,
+    }
     for h in hazards:
         by_severity[h.severity] = by_severity.get(h.severity, 0) + 1
         by_type[h.hazard_type] = by_type.get(h.hazard_type, 0) + 1

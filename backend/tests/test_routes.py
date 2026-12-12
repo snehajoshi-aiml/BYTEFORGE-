@@ -20,8 +20,8 @@ def test_dijkstra_and_astar_agree_and_select_nearest_open_shelter(
             astar_resp = client.post(
                 "/api/routes/calculate",
                 json={
-                    "start_latitude": 28.6320,
-                    "start_longitude": 77.2030,  # Near N_MID_W -> N_MID (Central Civic)
+                    "start_latitude": 15.3652,
+                    "start_longitude": 75.1080,  # Near N_MID_W -> N_MID (Unkal Civic)
                     "required_beds": 10,
                     "travel_mode": mode,
                     "algorithm": "astar",
@@ -30,8 +30,8 @@ def test_dijkstra_and_astar_agree_and_select_nearest_open_shelter(
             dijkstra_resp = client.post(
                 "/api/routes/calculate",
                 json={
-                    "start_latitude": 28.6320,
-                    "start_longitude": 77.2030,
+                    "start_latitude": 15.3652,
+                    "start_longitude": 75.1080,
                     "required_beds": 10,
                     "travel_mode": mode,
                     "algorithm": "dijkstra",
@@ -45,7 +45,7 @@ def test_dijkstra_and_astar_agree_and_select_nearest_open_shelter(
             assert a_data["algorithm"] == "astar"
             assert d_data["algorithm"] == "dijkstra"
             assert a_data["selected_shelter"]["id"] == d_data["selected_shelter"]["id"]
-            assert a_data["selected_shelter"]["name"].startswith("Central Civic")
+            assert a_data["selected_shelter"]["name"].startswith("Vidyanagar")
             assert a_data["node_path"] == d_data["node_path"]
             assert a_data["distance_km"] == d_data["distance_km"]
             assert a_data["estimated_travel_cost"] == d_data["estimated_travel_cost"]
@@ -55,12 +55,12 @@ def test_dijkstra_and_astar_agree_and_select_nearest_open_shelter(
 def test_excludes_full_and_closed_shelters(tmp_path: Path, monkeypatch) -> None:
     """Starting at a full or closed shelter routes away to the best open shelter."""
     with _make_client(tmp_path, monkeypatch) as client:
-        # Start directly at Westgate Sports Complex (id=5, status='full')
+        # Start directly at Gokul Road Sports Complex (id=5, status='full')
         from_full = client.post(
             "/api/routes/calculate",
             json={
-                "start_latitude": 28.6238,
-                "start_longitude": 77.1935,
+                "start_latitude": 15.3595,
+                "start_longitude": 75.0965,
                 "travel_mode": "vehicle",
             },
         )
@@ -69,12 +69,12 @@ def test_excludes_full_and_closed_shelters(tmp_path: Path, monkeypatch) -> None:
         assert selected_from_full["operational_status"] == "open"
         assert selected_from_full["id"] != 5
 
-        # Start directly at Hillcrest Municipal Hall (id=6, status='closed')
+        # Start directly at Deshpande Nagar Municipal Hall (id=6, status='closed')
         from_closed = client.post(
             "/api/routes/calculate",
             json={
-                "start_latitude": 28.6132,
-                "start_longitude": 77.2392,
+                "start_latitude": 15.3515,
+                "start_longitude": 75.1385,
                 "travel_mode": "vehicle",
             },
         )
@@ -87,12 +87,12 @@ def test_excludes_full_and_closed_shelters(tmp_path: Path, monkeypatch) -> None:
 def test_required_bed_capacity_filters_shelters(tmp_path: Path, monkeypatch) -> None:
     """Shelters with insufficient available beds are excluded when required_beds is set."""
     with _make_client(tmp_path, monkeypatch) as client:
-        # Start near Central Civic (64 available); require 120 beds -> must route to North Ridge (142)
+        # Start near Unkal Civic (64 available); require 120 beds -> must route to Vidyanagar (142)
         resp = client.post(
             "/api/routes/calculate",
             json={
-                "start_latitude": 28.6315,
-                "start_longitude": 77.2195,
+                "start_latitude": 15.3647,
+                "start_longitude": 75.1240,
                 "required_beds": 120,
                 "travel_mode": "vehicle",
             },
@@ -100,14 +100,14 @@ def test_required_bed_capacity_filters_shelters(tmp_path: Path, monkeypatch) -> 
         assert resp.status_code == 200
         shelter = resp.json()["selected_shelter"]
         assert shelter["available_beds"] >= 120
-        assert shelter["name"].startswith("North Ridge")
+        assert shelter["name"].startswith("Vidyanagar")
 
         # Require more beds than any open shelter has -> meaningful 404
         impossible = client.post(
             "/api/routes/calculate",
             json={
-                "start_latitude": 28.6315,
-                "start_longitude": 77.2195,
+                "start_latitude": 15.3647,
+                "start_longitude": 75.1240,
                 "required_beds": 500,
                 "travel_mode": "vehicle",
             },
@@ -132,43 +132,43 @@ def test_verified_hazards_block_roads_while_pending_rejected_cleared_do_not(
         for seg_id in ("SEG-11", "SEG-18", "SEG-19", "SEG-10"):
             assert seg_map[seg_id]["blocked"] is False
 
-        # Submit a new PENDING hazard on SEG-08 (Civic West Avenue: N_MID_W <-> N_MID)
+        # Submit a new PENDING hazard on SEG-02 (Western Ridge Road: N_MID_W <-> N_NW)
         pending_hazard = client.post(
             "/api/hazards",
             json={
-                "title": "Unverified Civic West Water (Demo)",
+                "title": "Unverified Western Ridge Water (Demo)",
                 "hazard_type": "flooded_road",
-                "latitude": 28.6317,
-                "longitude": 77.2112,
+                "latitude": 15.3680,
+                "longitude": 75.1130,
                 "severity": "critical",
-                "description": "Unverified report on SEG-08.",
-                "road_segment_id": "SEG-08",
+                "description": "Unverified report on SEG-02.",
+                "road_segment_id": "SEG-02",
             },
         ).json()
         assert pending_hazard["status"] == "pending"
 
-        # Route from N_MID_W to Central Civic must STILL use SEG-08 while pending
+        # Route from N_MID_W to Vidyanagar must STILL use SEG-02 while pending
         route_before = client.post(
             "/api/routes/calculate",
             json={
-                "start_latitude": 28.6320,
-                "start_longitude": 77.2030,
+                "start_latitude": 15.3652,
+                "start_longitude": 75.1080,
                 "travel_mode": "vehicle",
             },
         ).json()
-        assert "SEG-08" in route_before["used_segment_ids"]
+        assert "SEG-02" in route_before["used_segment_ids"]
 
-        # Rejecting it keeps SEG-08 open
+        # Rejecting it keeps SEG-02 open
         assert client.post(f"/api/hazards/{pending_hazard['id']}/reject").status_code == 200
         route_after_reject = client.post(
             "/api/routes/calculate",
             json={
-                "start_latitude": 28.6320,
-                "start_longitude": 77.2030,
+                "start_latitude": 15.3652,
+                "start_longitude": 75.1080,
                 "travel_mode": "vehicle",
             },
         ).json()
-        assert "SEG-08" in route_after_reject["used_segment_ids"]
+        assert "SEG-02" in route_after_reject["used_segment_ids"]
 
 
 def test_proximity_alone_does_not_block_arbitrary_road(
@@ -214,8 +214,8 @@ def test_alternative_route_and_automatic_recalculation_on_verify_and_clear(
         initial_resp = client.post(
             "/api/routes/calculate",
             json={
-                "start_latitude": 28.6320,
-                "start_longitude": 77.2030,
+                "start_latitude": 15.3652,
+                "start_longitude": 75.1080,
                 "travel_mode": "vehicle",
                 "algorithm": "astar",
             },
@@ -223,34 +223,34 @@ def test_alternative_route_and_automatic_recalculation_on_verify_and_clear(
         assert initial_resp.status_code == 200
         initial = initial_resp.json()
         route_id = initial["route_id"]
-        assert "SEG-08" in initial["used_segment_ids"]
+        assert "SEG-02" in initial["used_segment_ids"]
         assert initial["recalculated_from_hazard_change"] is False
 
-        # Report and verify a hazard on SEG-08 -> triggers automatic recalculation
+        # Report and verify a hazard on SEG-02 -> triggers automatic recalculation
         h = client.post(
             "/api/hazards",
             json={
-                "title": "Civic West Flood Blockage (Demo)",
+                "title": "Western Ridge Flood Blockage (Demo)",
                 "hazard_type": "flooded_road",
-                "latitude": 28.6317,
-                "longitude": 77.2112,
+                "latitude": 15.3680,
+                "longitude": 75.1130,
                 "severity": "critical",
-                "description": "Verified blockage on Civic West Avenue.",
-                "road_segment_id": "SEG-08",
+                "description": "Verified blockage on Western Ridge Road.",
+                "road_segment_id": "SEG-02",
             },
         ).json()
         assert client.post(f"/api/hazards/{h['id']}/verify").status_code == 200
 
         recalculated = client.get(f"/api/routes/{route_id}").json()
         assert recalculated["recalculated_from_hazard_change"] is True
-        assert "SEG-08" not in recalculated["used_segment_ids"]
+        assert "SEG-02" not in recalculated["used_segment_ids"]
         assert recalculated["estimated_travel_cost"] >= initial["estimated_travel_cost"]
 
-        # Clear the hazard -> route automatically recalculates back to using SEG-08
+        # Clear the hazard -> route automatically recalculates back to using SEG-02
         assert client.post(f"/api/hazards/{h['id']}/clear").status_code == 200
         restored = client.get(f"/api/routes/{route_id}").json()
         assert restored["recalculated_from_hazard_change"] is True
-        assert "SEG-08" in restored["used_segment_ids"]
+        assert "SEG-02" in restored["used_segment_ids"]
 
 
 def test_no_safe_route_when_all_paths_blocked_and_input_validation(
@@ -277,8 +277,8 @@ def test_no_safe_route_when_all_paths_blocked_and_input_validation(
         isolated_resp = client.post(
             "/api/routes/calculate",
             json={
-                "start_latitude": 28.6348,
-                "start_longitude": 77.2465,
+                "start_latitude": 15.3675,
+                "start_longitude": 75.1460,
                 "required_beds": 50,
                 "travel_mode": "walking",
             },

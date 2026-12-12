@@ -1231,6 +1231,12 @@
   font-size: 0.7rem;
 }
 
+.directory-filter-row {
+  display: flex;
+  gap: 0.4rem;
+  margin-bottom: 0.55rem;
+}
+
 @media (max-width: 960px) {
   .api-detail-text {
     display: none;

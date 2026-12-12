@@ -41,6 +41,10 @@ export const HAZARD_TYPE_META = {
     label: 'Flooded Road',
     shortLabel: 'Flooded',
   },
+  waterlogged_street: {
+    label: 'Waterlogged Street',
+    shortLabel: 'Waterlogged',
+  },
   blocked_bridge: {
     label: 'Blocked Bridge',
     shortLabel: 'Bridge',
@@ -48,6 +52,14 @@ export const HAZARD_TYPE_META = {
   power_line: {
     label: 'Downed Power Line',
     shortLabel: 'Power Line',
+  },
+  damaged_road: {
+    label: 'Damaged Road',
+    shortLabel: 'Damaged',
+  },
+  other_obstruction: {
+    label: 'Emergency Obstruction',
+    shortLabel: 'Obstruction',
   },
 }
 
@@ -125,6 +137,18 @@ export const MARKER_ICON_PATHS = {
   `,
   power_line: `
     <path d="M13.5 2L6 13h5.5L10.5 22 18 11h-5.5L13.5 2z" fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/>
+  `,
+  waterlogged_street: `
+    <path d="M3 16c1.5-1.2 3-1.2 4.5 0s3 1.2 4.5 0 3-1.2 4.5 0 3 1.2 4.5 0" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/>
+    <path d="M6 11h12M8 7h8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+  `,
+  damaged_road: `
+    <path d="M5 20L9 4M19 20L15 4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+    <path d="M12 6l-2 4 3 3-2 5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  `,
+  other_obstruction: `
+    <path d="M12 3L2 20h20L12 3z" fill="currentColor" fill-opacity="0.2" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+    <path d="M12 9v5M12 17h.01" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
   `,
 }
 
